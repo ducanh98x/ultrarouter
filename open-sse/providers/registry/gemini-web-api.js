@@ -1,0 +1,46 @@
+// Gemini Web API — one Docker container per Google account, each exposing the
+// gemini-web-to-api OpenAI-compatible endpoint. ultrarouter owns the container
+// lifecycle; this registry entry only describes how to reach a connection.
+export default {
+  id: "gemini-web-api",
+  priority: 219,
+  alias: "gwa",
+  aliases: ["gemini-web-api", "geminiwebapi"],
+  uiAlias: "gwa",
+  display: {
+    name: "Gemini Web API",
+    icon: "dns",
+    color: "#4285F4",
+    textIcon: "GWA",
+    website: "https://github.com/ntthanh2603/gemini-web-to-api",
+  },
+  // Surfaces in the dashboard's OAuth Providers section. Connections are stored
+  // with authType "cookie" (the container holds the Google session cookie).
+  category: "oauth",
+  authType: "cookie",
+  serviceKinds: ["llm"],
+  authHint:
+    "Paste the full Cookie request header copied from a gemini.google.com batchexecute?rpcids= request. The container is created by ultrarouter.",
+  transport: {
+    // Per-connection baseUrl (http://127.0.0.1:<port>/openai/v1) overrides this.
+    baseUrl: "http://127.0.0.1:4981/openai/v1",
+    format: "openai",
+    authType: "cookie",
+    // The container already retries internally (GEMINI_MAX_RETRIES); a dead
+    // local container must fail fast so the account fallback can pick the next
+    // connection instead of sleeping through 502/503 retries.
+    retry: {
+      502: { attempts: 0 },
+      503: { attempts: 0 },
+      504: { attempts: 0 },
+    },
+  },
+  // Seed catalog shown before the first live fetch. Live /openai/v1/models from
+  // each container replaces this list; it is never used to substitute a model.
+  models: [
+    { id: "gemini-auto", name: "Gemini Auto (web)" },
+    { id: "gemini-3.1-pro", name: "Gemini 3.1 Pro (web)" },
+    { id: "gemini-3.7-flash", name: "Gemini 3.7 Flash (web)" },
+    { id: "gemini-3.1-flash-lite", name: "Gemini 3.1 Flash-Lite (web)" },
+  ],
+};
