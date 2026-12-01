@@ -90,7 +90,7 @@ graphify-out/*
 
 # Kiro local workspace state
 .kiro/
-ultrarouter-*
+/ultrarouter-*
 
 # Local sensitive / temp files
 cookie-test.json

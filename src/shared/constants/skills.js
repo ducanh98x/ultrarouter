@@ -33,6 +33,13 @@ export const SKILLS = [
     icon: "image",
   },
   {
+    id: "ultrarouter-video",
+    name: "Video Generation",
+    description: "Text-to-video and image-to-video via xAI Grok Imagine (async job flow).",
+    endpoint: "/v1/videos/generations",
+    icon: "movie",
+  },
+  {
     id: "ultrarouter-tts",
     name: "Text-to-Speech",
     description: "OpenAI / ElevenLabs / Edge / Google / Deepgram voices.",
