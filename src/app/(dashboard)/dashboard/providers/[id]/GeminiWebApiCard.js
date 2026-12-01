@@ -59,7 +59,7 @@ function InstanceForm({ mode, initial, proxyPools, imageDefault, busy, onCancel,
     authUser: initial?.authUser || "",
     proxyPoolId: initial?.proxyPoolId || "",
     cpus: initial?.cpus ?? 1,
-    memoryMB: initial?.memoryMB ?? 1024,
+    memoryMB: initial?.memoryMB ?? 512,
     refreshInterval: initial?.refreshInterval ?? 1440,
     image: initial?.image || imageDefault || "",
   }));
@@ -109,7 +109,7 @@ function InstanceForm({ mode, initial, proxyPools, imageDefault, busy, onCancel,
       diff.proxyPoolId = form.proxyPoolId || null;
     }
     if (Number(form.cpus) !== Number(initial?.cpus ?? 1)) diff.cpus = Number(form.cpus);
-    if (Number(form.memoryMB) !== Number(initial?.memoryMB ?? 1024)) diff.memoryMB = Number(form.memoryMB);
+    if (Number(form.memoryMB) !== Number(initial?.memoryMB ?? 512)) diff.memoryMB = Number(form.memoryMB);
     if (Number(form.refreshInterval) !== Number(initial?.refreshInterval ?? 1440)) {
       diff.refreshInterval = Number(form.refreshInterval);
     }

@@ -318,7 +318,7 @@ export async function createInstance(payload = {}) {
   const { docker } = await ensureDocker();
   const image = String(payload.image || "").trim() || config.image;
   const cpus = clampNumber(payload.cpus, 0.5, 8, 1);
-  const memoryMB = clampNumber(payload.memoryMB, 256, 8192, 1024);
+  const memoryMB = clampNumber(payload.memoryMB, 256, 8192, 512);
   const refreshInterval = clampRefresh(payload.refreshInterval, config.defaultRefreshInterval);
   const authUser = normalizeAuthUser(payload.authUser);
   const proxy = await resolveProxy(payload.proxyPoolId);
@@ -407,7 +407,7 @@ async function recreateInstance({ docker, connection, next }) {
   const hostPort = Number(next.hostPort || data.hostPort);
   const image = next.image || data.image || DEFAULT_CONFIG.image;
   const cpus = next.cpus ?? data.cpus ?? 1;
-  const memoryMB = next.memoryMB ?? data.memoryMB ?? 1024;
+  const memoryMB = next.memoryMB ?? data.memoryMB ?? 512;
   const refreshInterval = next.refreshInterval ?? data.refreshInterval ?? 1440;
   const authUser = next.authUser ?? data.authUser ?? "";
   const cookie = next.cookie || connection.apiKey;
@@ -496,7 +496,7 @@ export async function updateInstance(id, payload = {}) {
     hostPort: data.hostPort,
     image: wantsImage ? payload.image.trim() : data.image,
     cpus: payload.cpus !== undefined ? clampNumber(payload.cpus, 0.5, 8, data.cpus ?? 1) : (data.cpus ?? 1),
-    memoryMB: payload.memoryMB !== undefined ? clampNumber(payload.memoryMB, 256, 8192, data.memoryMB ?? 1024) : (data.memoryMB ?? 1024),
+    memoryMB: payload.memoryMB !== undefined ? clampNumber(payload.memoryMB, 256, 8192, data.memoryMB ?? 512) : (data.memoryMB ?? 512),
     refreshInterval: wantsRefresh ? clampRefresh(payload.refreshInterval, data.refreshInterval ?? 1440) : data.refreshInterval,
     authUser: wantsAuthUser ? normalizeAuthUser(payload.authUser) : data.authUser,
     cookie: wantsCookie ? parsedCookie.cookie : null,
