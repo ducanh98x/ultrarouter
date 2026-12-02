@@ -3,6 +3,7 @@ import { HTTP_STATUS } from "../config/runtimeConfig.js";
 import { refreshTokenByProvider } from "../services/tokenRefresh.js";
 import { PROVIDER_MEDIA } from "../providers/index.js";
 import { getVideoAdapter } from "./videoProviders/index.js";
+import { fetch as undiciFetch } from "undici";
 
 // Upstream fetch deadline for video job submission/polling (the job itself is
 // async upstream — this only bounds the HTTP round-trip, not video rendering).
@@ -184,6 +185,9 @@ export async function handleVideoProxyCore({
 
   const adapter = getVideoAdapter(provider);
   const fetchSignal = combineSignals(signal, timeoutMs);
+  // Local adapters (loopback containers) bypass the app's global fetch, which
+  // can route 127.0.0.1 through the outbound proxy.
+  const doRequest = adapter?.local ? undiciFetch : fetch;
 
   // Default (xAI shape) request plan; adapters override URL/method/headers/body.
   const defaultPlan = () => {
@@ -210,7 +214,7 @@ export async function handleVideoProxyCore({
       : defaultPlan();
     if (plan.error) return { planError: plan.error };
     return {
-      response: await fetch(plan.url, {
+      response: await doRequest(plan.url, {
         method: plan.method,
         headers: plan.headers,
         body: plan.body,
@@ -276,7 +280,9 @@ export async function handleVideoProxyCore({
   let outType = upstream.headers.get("content-type") || "application/json";
   if (adapter?.transformResponse) {
     try {
-      outBody = JSON.stringify(adapter.transformResponse(JSON.parse(bodyText)));
+      outBody = JSON.stringify(
+        adapter.transformResponse(JSON.parse(bodyText), { connectionId: credentials?.connectionId })
+      );
       outType = "application/json";
     } catch {
       // Non-JSON or unexpected shape — fall back to the raw upstream body.

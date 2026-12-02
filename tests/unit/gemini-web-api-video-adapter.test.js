@@ -1,0 +1,127 @@
+// Gemini Web API video adapter — encoded job ids and the container request plan.
+//
+// The public job id is opaque (`gwa_<base64url>`) so a poll/content request
+// carries the owning connection without a custom header, and so a raw container
+// id cannot reach the loopback container.
+import { describe, expect, it } from "vitest";
+import adapter, { encodeJobId, decodeJobId } from "open-sse/handlers/videoProviders/gemini-web-api.js";
+import { getVideoAdapter } from "open-sse/handlers/videoProviders/index.js";
+import { PROVIDER_MEDIA } from "open-sse/providers/index.js";
+
+const CONN = "9c4ab149-4d4a-4de1-aef5-dea46ac495bf";
+const creds = { providerSpecificData: { baseUrl: "http://127.0.0.1:41002/openai/v1" } };
+
+const createRequest = (overrides = {}) =>
+  adapter.buildRequest({
+    action: "generations",
+    requestId: null,
+    rawBody: JSON.stringify({ prompt: "cat", model: "gemini-auto" }),
+    contentType: "application/json",
+    credentials: creds,
+    ...overrides,
+  });
+
+describe("gemini-web-api video job ids", () => {
+  it("round-trips a job id", () => {
+    const id = adapter.encodeJobId(CONN, "abc123");
+    expect(id).toMatch(/^gwa_[A-Za-z0-9_-]+$/);
+    expect(adapter.decodeJobId(id)).toEqual({ connectionId: CONN, upstreamId: "abc123" });
+  });
+
+  it("rejects a raw container id", () => {
+    expect(adapter.decodeJobId("video_abc")).toBeNull();
+  });
+
+  it("rejects a tampered public id", () => {
+    const id = encodeJobId(CONN, "abc123");
+    const tampered = id.slice(0, -1) + (id.endsWith("A") ? "B" : "A");
+    expect(decodeJobId(tampered)).toBeNull();
+  });
+
+  it("rejects a connection id that is not a UUID", () => {
+    expect(decodeJobId(encodeJobId("conn-1", "abc123"))).toBeNull();
+  });
+
+  it("rejects an upstream id outside [a-z0-9]", () => {
+    expect(decodeJobId(encodeJobId(CONN, "abc-123"))).toBeNull();
+  });
+
+  it("rejects non-string input", () => {
+    expect(decodeJobId(null)).toBeNull();
+    expect(decodeJobId(42)).toBeNull();
+  });
+});
+
+describe("gemini-web-api video request plan", () => {
+  it("posts to the connection's container without auth", async () => {
+    const plan = await createRequest();
+
+    expect(plan.method).toBe("POST");
+    expect(plan.url).toBe("http://127.0.0.1:41002/openai/v1/videos");
+    expect(plan.headers.Authorization).toBeUndefined();
+    expect(plan.headers.Accept).toBe("application/json");
+    expect(plan.headers["Content-Type"]).toBe("application/json");
+    expect(plan.body).toBe(JSON.stringify({ prompt: "cat", model: "gemini-auto" }));
+  });
+
+  it("polls the connection's container by upstream id", async () => {
+    const plan = await createRequest({ action: null, requestId: "abc123", rawBody: null, contentType: null });
+
+    expect(plan.method).toBe("GET");
+    expect(plan.url).toBe("http://127.0.0.1:41002/openai/v1/videos/abc123");
+    expect(plan.headers.Authorization).toBeUndefined();
+  });
+
+  it("tolerates a trailing slash on the connection base URL", async () => {
+    const plan = await createRequest({
+      credentials: { providerSpecificData: { baseUrl: "http://127.0.0.1:41002/openai/v1/" } },
+    });
+    expect(plan.url).toBe("http://127.0.0.1:41002/openai/v1/videos");
+  });
+
+  it("falls back to the registry video URL without a connection base URL", async () => {
+    const plan = await createRequest({ credentials: {} });
+    expect(plan.url).toBe(PROVIDER_MEDIA["gemini-web-api"].videoConfig.baseUrl);
+  });
+
+  it("forwards a JSON content type but never the stored cookie", async () => {
+    const plan = await createRequest({ credentials: { ...creds, apiKey: "SID=secret" } });
+    expect(JSON.stringify(plan.headers)).not.toContain("SID=");
+    expect(plan.headers.Authorization).toBeUndefined();
+  });
+});
+
+describe("gemini-web-api video response mapping", () => {
+  it("rewrites the upstream id into an encoded content URL", () => {
+    const out = adapter.transformResponse(
+      { id: "abc123", status: "in_progress" },
+      { connectionId: CONN }
+    );
+    const publicId = encodeJobId(CONN, "abc123");
+
+    expect(out.id).toBe("abc123");
+    expect(out.content_url).toBe(`/v1/videos/${publicId}/content`);
+    expect(out.video.url).toBe(`/v1/videos/${publicId}/content`);
+  });
+
+  it("keeps existing video fields", () => {
+    const out = adapter.transformResponse(
+      { id: "abc123", status: "completed", video: { width: 1280 } },
+      { connectionId: CONN }
+    );
+    expect(out.video.width).toBe(1280);
+    expect(out.video.url).toContain("/content");
+  });
+
+  it("passes a body without an id through untouched", () => {
+    const body = { status: "failed" };
+    expect(adapter.transformResponse(body, { connectionId: CONN })).toBe(body);
+  });
+});
+
+describe("gemini-web-api video adapter registration", () => {
+  it("is registered as a local adapter", () => {
+    expect(getVideoAdapter("gemini-web-api")).toBe(adapter);
+    expect(adapter.local).toBe(true);
+  });
+});
