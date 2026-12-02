@@ -10,6 +10,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 const env = vi.hoisted(() => ({
   baseUrl: "",
   connectionId: "9c4ab149-4d4a-4de1-aef5-dea46ac495bf",
+  secret: "SECRETCOOKIE123",
 }));
 
 const authMocks = vi.hoisted(() => ({
@@ -30,7 +31,12 @@ vi.mock("@/lib/localDb", () => ({
   getSettings: vi.fn(async () => ({ requireApiKey: false })),
   getProviderConnectionById: vi.fn(async (id) =>
     id === env.connectionId
-      ? { id: env.connectionId, provider: "gemini-web-api", providerSpecificData: { baseUrl: env.baseUrl } }
+      ? {
+          id: env.connectionId,
+          provider: "gemini-web-api",
+          apiKey: env.secret,
+          providerSpecificData: { baseUrl: env.baseUrl },
+        }
       : null
   ),
   getComboByName: vi.fn(async () => null),
@@ -67,6 +73,11 @@ beforeAll(async () => {
     if (req.method === "GET" && req.url === "/openai/v1/videos/abc123/content") {
       res.writeHead(200, { "content-type": "video/mp4" });
       res.end(MP4);
+      return;
+    }
+    if (req.method === "GET" && req.url === "/openai/v1/videos/secret123/content") {
+      res.writeHead(500, { "content-type": "text/plain" });
+      res.end(`upstream failure ${env.secret}`);
       return;
     }
     res.writeHead(409, { "content-type": "application/json" });
@@ -125,15 +136,18 @@ describe("gemini-web-api video routes", () => {
   });
 
   it("polls with the encoded id alone (no x-connection-id)", async () => {
-    const created = await (await createVideo(createRequest())).json();
+    const createRes = await createVideo(createRequest());
+    const created = await createRes.json();
+    expect(JSON.stringify(created)).not.toContain("abc123");
 
     const res = await getVideo(pollRequest(created.id), params(created.id));
 
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.status).toBe("completed");
-    expect(body.id).toBe("abc123");
+    expect(body.id).toBe(created.id);
     expect(body.content_url).toBe(`/v1/videos/${created.id}/content`);
+    expect(JSON.stringify(body)).not.toContain("abc123");
     expect(requests.some((r) => r.url === "/openai/v1/videos/abc123" && !r.headers["x-connection-id"])).toBe(true);
   });
 
@@ -176,14 +190,27 @@ describe("gemini-web-api video routes", () => {
 
     const created = await (await createVideo(createRequest())).json();
     expect(created.id).toMatch(/^gwa_/);
+
+    const polled = await getVideo(pollRequest(created.id), params(created.id));
+    expect(polled.status).toBe(200);
+    await polled.json();
+
+    const content = await getVideoContent(contentRequest(created.id), params(created.id));
+    expect(content.status).toBe(200);
+    await content.arrayBuffer();
+
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
   it("sanitizes a non-404 error from the container", async () => {
     const job = (await import("open-sse/handlers/videoProviders/gemini-web-api.js")).default;
-    const id = job.encodeJobId(env.connectionId, "zzz");
+    const id = job.encodeJobId(env.connectionId, "secret123");
 
     const res = await getVideoContent(contentRequest(id), params(id));
+    expect(res.status).toBe(500);
     expect(res.headers.get("content-type")).toBe("application/json");
+    const raw = await res.text();
+    expect(raw).not.toContain(env.secret);
+    expect(raw).toContain("[redacted]");
   });
 });

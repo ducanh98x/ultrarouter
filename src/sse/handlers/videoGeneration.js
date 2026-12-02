@@ -135,10 +135,11 @@ async function rewriteGeminiJobId(response, provider, connectionId) {
   if ("id" in json || !("request_id" in json)) body.id = publicId;
   if ("request_id" in json) body.request_id = publicId;
 
-  return new Response(JSON.stringify(body), {
-    status: response.status,
-    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
-  });
+  // Keep upstream headers; only the JSON body (and its content type) changed.
+  const headers = new Headers(response.headers);
+  headers.set("Content-Type", "application/json");
+  headers.set("Access-Control-Allow-Origin", "*");
+  return new Response(JSON.stringify(body), { status: response.status, headers });
 }
 
 /**
@@ -305,7 +306,8 @@ export async function handleVideoGet(request, requestId) {
 
   if (result.success) {
     await clearAccountError(credentials.connectionId, credentials, null);
-    return withConnectionHeader(result.response, credentials.connectionId);
+    const shaped = await rewriteGeminiJobId(result.response, provider, credentials.connectionId);
+    return withConnectionHeader(shaped, credentials.connectionId);
   }
 
   await markAccountUnavailable(
@@ -316,10 +318,7 @@ export async function handleVideoGet(request, requestId) {
 
 /** An unknown id and an id for another provider are indistinguishable to clients. */
 function unknownVideoIdResponse() {
-  return new Response(JSON.stringify({ error: { message: "Unknown video id" } }), {
-    status: HTTP_STATUS.NOT_FOUND,
-    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
-  });
+  return errorResponse(HTTP_STATUS.NOT_FOUND, "Unknown video id");
 }
 
 /**
