@@ -376,7 +376,11 @@ func (s *OpenAIService) CreateVideo(req dto.VideoGenerationRequest) (*dto.Video,
 	if err != nil {
 		return nil, err
 	}
-	job, err := s.client.StartVideoJob(req.Prompt, req.Model, aspect)
+	files, err := referenceImageFiles(req.Images)
+	if err != nil {
+		return nil, err
+	}
+	job, err := s.client.StartVideoJob(req.Prompt, req.Model, aspect, files)
 	if err != nil {
 		return nil, err
 	}

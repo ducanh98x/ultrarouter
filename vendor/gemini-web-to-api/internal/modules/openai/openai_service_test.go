@@ -3,12 +3,14 @@ package openai
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -82,7 +84,7 @@ func TestOpenAIToolBridgeParsing(t *testing.T) {
 func newVideoTestApp(t *testing.T, release chan struct{}) *fiber.App {
 	t.Helper()
 	client := providers.NewVideoTestClient([]providers.ModelInfo{{ID: "gemini-pro"}},
-		func(ctx context.Context, prompt, model string, aspect providers.VideoAspectRatio) (*providers.VideoResult, error) {
+		func(ctx context.Context, prompt, model string, aspect providers.VideoAspectRatio, files []providers.InputFile) (*providers.VideoResult, error) {
 			<-release
 			return &providers.VideoResult{Video: providers.Video{MimeType: "video/mp4", Width: 1280, Height: 720, Duration: 9.99},
 				Data: []byte("mp4-bytes"), ConversationID: "c_test", Model: model}, nil
@@ -162,6 +164,60 @@ func TestVideosAPIMatchesOpenAISDK(t *testing.T) {
 	}
 	if status, _ = doVideoRequest(t, app, httptest.NewRequest(http.MethodGet, "/openai/v1/videos/"+created.ID, nil)); status != http.StatusNotFound {
 		t.Fatalf("deleted video still retrievable: %d", status)
+	}
+}
+
+func TestVideosAPIAcceptsReferenceImages(t *testing.T) {
+	release := make(chan struct{})
+	close(release)
+	var mu sync.Mutex
+	var got []providers.InputFile
+	client := providers.NewVideoTestClient([]providers.ModelInfo{{ID: "gemini-pro"}},
+		func(ctx context.Context, prompt, model string, aspect providers.VideoAspectRatio, files []providers.InputFile) (*providers.VideoResult, error) {
+			mu.Lock()
+			got = files
+			mu.Unlock()
+			return &providers.VideoResult{Video: providers.Video{MimeType: "video/mp4", Width: 1280, Height: 720},
+				Data: []byte("mp4-bytes"), ConversationID: "c_test", Model: model}, nil
+		})
+	t.Cleanup(func() { _ = client.Close() })
+	app := fiber.New()
+	NewOpenAIController(NewOpenAIService(client, zap.NewNop()), zap.NewNop()).Register(app.Group("/openai/v1"))
+
+	image := "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("png-bytes"))
+	req := httptest.NewRequest(http.MethodPost, "/openai/v1/videos", strings.NewReader(`{"prompt":"A cat","images":["`+image+`"]}`))
+	req.Header.Set("Content-Type", "application/json")
+	status, body := doVideoRequest(t, app, req)
+	var created dto.Video
+	if status != http.StatusOK || json.Unmarshal(body, &created) != nil {
+		t.Fatalf("create: %d %s", status, body)
+	}
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		_, body = doVideoRequest(t, app, httptest.NewRequest(http.MethodGet, "/openai/v1/videos/"+created.ID, nil))
+		var video dto.Video
+		if json.Unmarshal(body, &video) == nil && video.Status == "completed" {
+			break
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 || got[0].Name != "reference_1.png" || got[0].MimeType != "image/png" || string(got[0].Data) != "png-bytes" {
+		t.Fatalf("reference image not forwarded: %#v", got)
+	}
+}
+
+func TestVideosAPIRejectsInvalidReferenceImages(t *testing.T) {
+	app := newVideoTestApp(t, make(chan struct{}))
+	for _, body := range []string{
+		`{"prompt":"A cat","images":["https://example.com/cat.png"]}`,
+		`{"prompt":"A cat","images":["data:text/plain;base64,aGk="]}`,
+		`{"prompt":"A cat","images":["data:image/png;base64,%%%"]}`,
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/openai/v1/videos", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if status, resp := doVideoRequest(t, app, req); status != http.StatusBadRequest {
+			t.Fatalf("%s: %d %s", body, status, resp)
+		}
 	}
 }
 

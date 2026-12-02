@@ -214,15 +214,50 @@ func TestDownloadGeneratedVideoRejectsNonVideo(t *testing.T) {
 	}
 }
 
+func TestBuildVideoGenerateOptionsUploadsReferenceImages(t *testing.T) {
+	files := []InputFile{{Name: "reference_1.png", MimeType: "image/png", Data: []byte("png")}}
+	config := &GenerateConfig{}
+	for _, option := range buildVideoGenerateOptions("A cat", "gemini-pro", VideoAspectPortrait, files) {
+		option(config)
+	}
+	if config.Model != "gemini-pro" || config.Video == nil || config.Video.AspectRatio != VideoAspectPortrait {
+		t.Fatalf("video options not applied: %#v", config)
+	}
+	if len(config.InputFiles) != 1 || config.InputFiles[0].Name != "reference_1.png" ||
+		string(config.InputFiles[0].Data) != "png" || config.InputFiles[0].MimeType != "image/png" {
+		t.Fatalf("reference images not uploaded: %#v", config.InputFiles)
+	}
+
+	textOnly := &GenerateConfig{}
+	for _, option := range buildVideoGenerateOptions("A cat", "", VideoAspectLandscape, nil) {
+		option(textOnly)
+	}
+	if textOnly.InputFiles != nil {
+		t.Fatalf("text-only request must not add input files: %#v", textOnly.InputFiles)
+	}
+}
+
+func TestVideoStartErrorReportsIgnoredReferenceImage(t *testing.T) {
+	files := []InputFile{{Name: "reference_1.png", MimeType: "image/png", Data: []byte("png")}}
+	err := videoStartError(files, "The image was not attached to the request.")
+	if err == nil || err.Code != VideoErrorUpstream || err.Message != "Gemini did not use the reference image" {
+		t.Fatalf("expected reference-image upstream error, got %#v", err)
+	}
+	if err := videoStartError(nil, "No video today."); err == nil || err.Code != VideoErrorNoVideo {
+		t.Fatalf("text-only request must keep the no-video error, got %#v", err)
+	}
+}
+
 type fakeVideoRun struct {
 	release chan struct{}
 	model   string
 	aspect  VideoAspectRatio
+	files   []InputFile
 	err     error
 }
 
-func (f *fakeVideoRun) generate(ctx context.Context, prompt, model string, aspect VideoAspectRatio) (*VideoResult, error) {
-	f.model, f.aspect = model, aspect
+func (f *fakeVideoRun) generate(ctx context.Context, prompt, model string, aspect VideoAspectRatio, files []InputFile) (*VideoResult, error) {
+	f.model, f.aspect, f.files = model, aspect, files
 	select {
 	case <-f.release:
 	case <-ctx.Done():
@@ -277,11 +312,11 @@ func TestVideoJobLifecycle(t *testing.T) {
 	c := NewVideoTestClient([]ModelInfo{{ID: "gemini-flash"}, {ID: "gemini-pro"}}, run.generate)
 	defer c.videoJobStore().close()
 
-	job, err := c.StartVideoJob(" A cat ", "veo-3.0-generate-001", VideoAspectPortrait)
+	job, err := c.StartVideoJob(" A cat ", "veo-3.0-generate-001", VideoAspectPortrait, nil)
 	if err != nil || job.Status != VideoJobInProgress || job.Prompt != "A cat" || job.Model != "gemini-flash" || job.Size() != "720x1280" {
 		t.Fatalf("job=%#v err=%v", job, err)
 	}
-	if _, err := c.StartVideoJob("Another", "", VideoAspectLandscape); !errors.Is(err, ErrVideoBusy) {
+	if _, err := c.StartVideoJob("Another", "", VideoAspectLandscape, nil); !errors.Is(err, ErrVideoBusy) {
 		t.Fatalf("concurrent job must be rejected, got %v", err)
 	}
 	if _, _, err := c.VideoJobContent(job.ID); !errors.Is(err, ErrVideoNotReady) {
@@ -315,7 +350,7 @@ func TestVideoJobFailureKeepsProviderError(t *testing.T) {
 	close(run.release)
 	c := NewVideoTestClient([]ModelInfo{{ID: "gemini-pro"}}, run.generate)
 	defer c.videoJobStore().close()
-	job, err := c.StartVideoJob("A cat", "gemini-pro", VideoAspectLandscape)
+	job, err := c.StartVideoJob("A cat", "gemini-pro", VideoAspectLandscape, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,15 +360,31 @@ func TestVideoJobFailureKeepsProviderError(t *testing.T) {
 	}
 }
 
+func TestVideoJobCarriesReferenceImages(t *testing.T) {
+	run := &fakeVideoRun{release: make(chan struct{})}
+	close(run.release)
+	c := NewVideoTestClient([]ModelInfo{{ID: "gemini-pro"}}, run.generate)
+	defer c.videoJobStore().close()
+	files := []InputFile{{Name: "reference_1.png", MimeType: "image/png", Data: []byte("png")}}
+	job, err := c.StartVideoJob("A cat", "gemini-pro", VideoAspectPortrait, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForVideoJob(t, c, job.ID, VideoJobCompleted)
+	if len(run.files) != 1 || run.files[0].Name != "reference_1.png" || string(run.files[0].Data) != "png" {
+		t.Fatalf("reference images not carried to the job: %#v", run.files)
+	}
+}
+
 func TestVideoJobValidation(t *testing.T) {
 	c := NewVideoTestClient([]ModelInfo{{ID: "gemini-pro"}}, (&fakeVideoRun{release: make(chan struct{})}).generate)
 	defer c.videoJobStore().close()
 	var validationErr *VideoValidationError
-	if _, err := c.StartVideoJob("  ", "", VideoAspectLandscape); !errors.As(err, &validationErr) {
+	if _, err := c.StartVideoJob("  ", "", VideoAspectLandscape, nil); !errors.As(err, &validationErr) {
 		t.Fatalf("empty prompt accepted: %v", err)
 	}
 	var modelErr *ModelSelectionError
-	if _, err := c.StartVideoJob("A cat", "unknown-model", VideoAspectLandscape); !errors.As(err, &modelErr) {
+	if _, err := c.StartVideoJob("A cat", "unknown-model", VideoAspectLandscape, nil); !errors.As(err, &modelErr) {
 		t.Fatalf("unknown model accepted: %v", err)
 	}
 	for _, tc := range []struct {

@@ -224,8 +224,9 @@ func (h *OpenAIController) HandleImageGenerations(c fiber.Ctx) error {
 // videoRequestError maps video job errors to OpenAI-style HTTP errors.
 func videoRequestError(c fiber.Ctx, err error) error {
 	var validationErr *providers.VideoValidationError
+	var inputErr *imageInputError
 	switch {
-	case errors.As(err, &validationErr):
+	case errors.As(err, &validationErr), errors.As(err, &inputErr):
 		return c.Status(fiber.StatusBadRequest).JSON(utils.ErrorToResponse(err, "invalid_request_error"))
 	case errors.Is(err, providers.ErrVideoBusy):
 		return c.Status(fiber.StatusTooManyRequests).JSON(utils.ErrorToResponse(err, "rate_limit_error"))

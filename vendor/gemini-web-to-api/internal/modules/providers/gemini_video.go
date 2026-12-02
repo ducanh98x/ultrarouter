@@ -63,10 +63,10 @@ func WithVideoGeneration(aspect VideoAspectRatio) GenerateOption {
 // Video is a generated video card returned by Gemini Web. URLs are bound to
 // the Gemini session and must be downloaded with its cookies.
 type Video struct {
-	URL          string `json:"url"`
-	ThumbnailURL string `json:"thumbnail_url,omitempty"`
-	FileName     string `json:"file_name,omitempty"`
-	MimeType     string `json:"mime_type,omitempty"`
+	URL          string  `json:"url"`
+	ThumbnailURL string  `json:"thumbnail_url,omitempty"`
+	FileName     string  `json:"file_name,omitempty"`
+	MimeType     string  `json:"mime_type,omitempty"`
 	Width        int     `json:"width,omitempty"`
 	Height       int     `json:"height,omitempty"`
 	Duration     float64 `json:"duration,omitempty"` // seconds
@@ -304,14 +304,43 @@ func classifyVideoReply(text string) *VideoError {
 	return nil
 }
 
+// buildVideoGenerateOptions assembles a video request. Reference images are
+// only attached when present, so text-to-video requests are unchanged.
+func buildVideoGenerateOptions(prompt, model string, aspect VideoAspectRatio, files []InputFile) []GenerateOption {
+	_ = prompt // the prompt is the GenerateContent argument, not an option
+	options := []GenerateOption{WithModel(model), WithVideoGeneration(aspect)}
+	if len(files) > 0 {
+		options = append(options, WithInputFiles(files))
+	}
+	return options
+}
+
+// videoStartError explains a first reply with neither a video nor a
+// conversation to poll. With reference images this means Gemini Web ignored
+// the upload, so the job fails instead of waiting for a video that never comes.
+func videoStartError(files []InputFile, text string) *VideoError {
+	if len(files) > 0 {
+		return &VideoError{Code: VideoErrorUpstream, Message: "Gemini did not use the reference image", ProviderMessage: safeProviderMessage(text)}
+	}
+	return &VideoError{Code: VideoErrorNoVideo, Message: "Gemini returned neither a video nor a conversation to poll", ProviderMessage: safeProviderMessage(text)}
+}
+
 // GenerateVideo submits one video request with the native "Videos" tool, then
 // polls the same conversation until the video card appears and downloads it.
 // The prompt is never resubmitted, so one call consumes at most one quota unit.
 func (c *Client) GenerateVideo(ctx context.Context, prompt, model string, aspect VideoAspectRatio, pollInterval time.Duration) (*VideoResult, error) {
+	return c.GenerateVideoWithFiles(ctx, prompt, model, aspect, nil, pollInterval)
+}
+
+// GenerateVideoWithFiles is GenerateVideo with reference images uploaded as
+// input files. Gemini Web uses the first image as the video's starting frame.
+// When Gemini ignores the image instead of producing a video, the job fails
+// with a clear upstream error rather than polling a conversation forever.
+func (c *Client) GenerateVideoWithFiles(ctx context.Context, prompt, model string, aspect VideoAspectRatio, files []InputFile, pollInterval time.Duration) (*VideoResult, error) {
 	if pollInterval <= 0 {
 		pollInterval = defaultVideoPollInterval
 	}
-	response, err := c.GenerateContent(ctx, prompt, WithModel(model), WithVideoGeneration(aspect))
+	response, err := c.GenerateContent(ctx, prompt, buildVideoGenerateOptions(prompt, model, aspect, files)...)
 	if err != nil {
 		var modelErr *ModelSelectionError
 		if errors.As(err, &modelErr) {
@@ -323,6 +352,7 @@ func (c *Client) GenerateVideo(ctx context.Context, prompt, model string, aspect
 	c.log.Info("Video generation submitted",
 		zap.String("conversation_id", result.ConversationID),
 		zap.Int("videos", len(response.Videos)),
+		zap.Int("input_files", len(files)),
 		zap.String("reply", safeProviderMessage(response.Text)))
 
 	videos := response.Videos
@@ -331,7 +361,7 @@ func (c *Client) GenerateVideo(ctx context.Context, prompt, model string, aspect
 			return nil, refusal
 		}
 		if result.ConversationID == "" {
-			return nil, &VideoError{Code: VideoErrorNoVideo, Message: "Gemini returned neither a video nor a conversation to poll", ProviderMessage: safeProviderMessage(response.Text)}
+			return nil, videoStartError(files, response.Text)
 		}
 		videos, err = c.waitForVideo(ctx, result, pollInterval)
 		if err != nil {
@@ -722,8 +752,9 @@ func (j VideoJob) ExpiresAt() time.Time {
 	return j.CompletedAt.Add(videoJobRetention)
 }
 
-// VideoGenerateFunc produces one video; it is GenerateVideo in production.
-type VideoGenerateFunc func(ctx context.Context, prompt, model string, aspect VideoAspectRatio) (*VideoResult, error)
+// VideoGenerateFunc produces one video; it is GenerateVideoWithFiles in
+// production.
+type VideoGenerateFunc func(ctx context.Context, prompt, model string, aspect VideoAspectRatio, files []InputFile) (*VideoResult, error)
 
 type videoJobEntry struct {
 	job  VideoJob
@@ -756,8 +787,8 @@ func newVideoJobStore(generate VideoGenerateFunc, timeout time.Duration) *videoJ
 
 func (c *Client) videoJobStore() *videoJobStore {
 	c.videoJobsOnce.Do(func() {
-		c.videoJobs = newVideoJobStore(func(ctx context.Context, prompt, model string, aspect VideoAspectRatio) (*VideoResult, error) {
-			return c.GenerateVideo(ctx, prompt, model, aspect, 0)
+		c.videoJobs = newVideoJobStore(func(ctx context.Context, prompt, model string, aspect VideoAspectRatio, files []InputFile) (*VideoResult, error) {
+			return c.GenerateVideoWithFiles(ctx, prompt, model, aspect, files, 0)
 		}, c.videoJobTimeout)
 	})
 	return c.videoJobs
@@ -805,7 +836,8 @@ func ParseVideoAspect(size, aspectRatio string) (VideoAspectRatio, error) {
 }
 
 // StartVideoJob validates the request and generates the video in the background.
-func (c *Client) StartVideoJob(prompt, model string, aspect VideoAspectRatio) (VideoJob, error) {
+// files are reference images uploaded with the prompt (empty for text-to-video).
+func (c *Client) StartVideoJob(prompt, model string, aspect VideoAspectRatio, files []InputFile) (VideoJob, error) {
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {
 		return VideoJob{}, &VideoValidationError{Message: "prompt is required"}
@@ -825,7 +857,7 @@ func (c *Client) StartVideoJob(prompt, model string, aspect VideoAspectRatio) (V
 	if err != nil {
 		return VideoJob{}, err
 	}
-	return c.videoJobStore().start(prompt, resolved.ID, aspect)
+	return c.videoJobStore().start(prompt, resolved.ID, aspect, files)
 }
 
 // GetVideoJob returns the current state of a job.
@@ -848,7 +880,7 @@ func (c *Client) DeleteVideoJob(id string) error {
 	return c.videoJobStore().delete(id)
 }
 
-func (s *videoJobStore) start(prompt, model string, aspect VideoAspectRatio) (VideoJob, error) {
+func (s *videoJobStore) start(prompt, model string, aspect VideoAspectRatio, files []InputFile) (VideoJob, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pruneLocked(time.Now())
@@ -864,11 +896,11 @@ func (s *videoJobStore) start(prompt, model string, aspect VideoAspectRatio) (Vi
 	s.jobs[id] = entry
 	s.active++
 	s.wg.Add(1)
-	go s.run(id, prompt, model, aspect)
+	go s.run(id, prompt, model, aspect, files)
 	return entry.job, nil
 }
 
-func (s *videoJobStore) run(id, prompt, model string, aspect VideoAspectRatio) {
+func (s *videoJobStore) run(id, prompt, model string, aspect VideoAspectRatio, files []InputFile) {
 	defer s.wg.Done()
 	ctx, cancel := context.WithTimeout(s.root, s.timeout)
 	defer cancel()
@@ -881,7 +913,7 @@ func (s *videoJobStore) run(id, prompt, model string, aspect VideoAspectRatio) {
 				err = fmt.Errorf("video worker panic: %v", r)
 			}
 		}()
-		result, err = s.generate(ctx, prompt, model, aspect)
+		result, err = s.generate(ctx, prompt, model, aspect, files)
 	}()
 
 	s.mu.Lock()
