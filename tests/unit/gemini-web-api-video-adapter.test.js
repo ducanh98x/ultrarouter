@@ -10,6 +10,8 @@ import { getVideoAdapter } from "open-sse/handlers/videoProviders/index.js";
 import { PROVIDER_MEDIA } from "open-sse/providers/index.js";
 
 const CONN = "9c4ab149-4d4a-4de1-aef5-dea46ac495bf";
+// The container's real job id shape: `video_` + 32 lowercase hex characters.
+const UPSTREAM_ID = "video_0123456789abcdef0123456789abcdef";
 const creds = { providerSpecificData: { baseUrl: "http://127.0.0.1:41002/openai/v1" } };
 const DATA_URL = "data:image/png;base64,AAA";
 
@@ -39,28 +41,37 @@ const createRequest = (overrides = {}) =>
   });
 
 describe("gemini-web-api video job ids", () => {
-  it("round-trips a job id", () => {
-    const id = adapter.encodeJobId(CONN, "abc123");
+  it("round-trips the container's real video_<32hex> job id", () => {
+    const id = adapter.encodeJobId(CONN, UPSTREAM_ID);
     expect(id).toMatch(/^gwa_[A-Za-z0-9_-]+$/);
-    expect(adapter.decodeJobId(id)).toEqual({ connectionId: CONN, upstreamId: "abc123" });
+    expect(adapter.decodeJobId(id)).toEqual({ connectionId: CONN, upstreamId: UPSTREAM_ID });
   });
 
   it("rejects a raw container id", () => {
     expect(adapter.decodeJobId("video_abc")).toBeNull();
+    expect(adapter.decodeJobId(UPSTREAM_ID)).toBeNull();
   });
 
   it("rejects a tampered public id", () => {
-    const id = encodeJobId(CONN, "abc123");
+    const id = encodeJobId(CONN, UPSTREAM_ID);
     const tampered = id.slice(0, -1) + (id.endsWith("A") ? "B" : "A");
     expect(decodeJobId(tampered)).toBeNull();
   });
 
   it("rejects a connection id that is not a UUID", () => {
-    expect(decodeJobId(encodeJobId("conn-1", "abc123"))).toBeNull();
+    expect(decodeJobId(encodeJobId("conn-1", UPSTREAM_ID))).toBeNull();
   });
 
-  it("rejects an upstream id outside [a-z0-9]", () => {
-    expect(decodeJobId(encodeJobId(CONN, "abc-123"))).toBeNull();
+  it("rejects path traversal, uppercase, empty and overlong upstream ids", () => {
+    for (const upstreamId of [
+      "../etc/passwd",
+      "video/abc",
+      "Video_ABC",
+      "",
+      "a".repeat(65),
+    ]) {
+      expect(decodeJobId(encodeJobId(CONN, upstreamId))).toBeNull();
+    }
   });
 
   it("rejects non-string input", () => {
@@ -82,10 +93,10 @@ describe("gemini-web-api video request plan", () => {
   });
 
   it("polls the connection's container by upstream id", async () => {
-    const plan = await createRequest({ action: null, requestId: "abc123", rawBody: null, contentType: null });
+    const plan = await createRequest({ action: null, requestId: UPSTREAM_ID, rawBody: null, contentType: null });
 
     expect(plan.method).toBe("GET");
-    expect(plan.url).toBe("http://127.0.0.1:41002/openai/v1/videos/abc123");
+    expect(plan.url).toBe(`http://127.0.0.1:41002/openai/v1/videos/${UPSTREAM_ID}`);
     expect(plan.headers.Authorization).toBeUndefined();
   });
 
@@ -111,19 +122,19 @@ describe("gemini-web-api video request plan", () => {
 describe("gemini-web-api video response mapping", () => {
   it("rewrites the upstream id into an encoded content URL", () => {
     const out = adapter.transformResponse(
-      { id: "abc123", status: "in_progress" },
+      { id: UPSTREAM_ID, status: "in_progress" },
       { connectionId: CONN }
     );
-    const publicId = encodeJobId(CONN, "abc123");
+    const publicId = encodeJobId(CONN, UPSTREAM_ID);
 
-    expect(out.id).toBe("abc123");
+    expect(out.id).toBe(UPSTREAM_ID);
     expect(out.content_url).toBe(`/v1/videos/${publicId}/content`);
     expect(out.video.url).toBe(`/v1/videos/${publicId}/content`);
   });
 
   it("keeps existing video fields", () => {
     const out = adapter.transformResponse(
-      { id: "abc123", status: "completed", video: { width: 1280 } },
+      { id: UPSTREAM_ID, status: "completed", video: { width: 1280 } },
       { connectionId: CONN }
     );
     expect(out.video.width).toBe(1280);

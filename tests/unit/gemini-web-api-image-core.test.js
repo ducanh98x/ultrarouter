@@ -18,6 +18,11 @@ beforeAll(async () => {
     req.on("data", (chunk) => { raw += chunk; });
     req.on("end", () => {
       lastRequest = { method: req.method, url: req.url, headers: req.headers, body: JSON.parse(raw) };
+      if (lastRequest.body.prompt === "leak") {
+        res.writeHead(500, { "content-type": "text/plain" });
+        res.end("container echoed SECRETCOOKIE123");
+        return;
+      }
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ created: 1700000000, data: [{ b64_json: B64, revised_prompt: "cat" }] }));
     });
@@ -86,6 +91,18 @@ describe("gemini-web-api image generation — core", () => {
     expect(lastRequest.body.response_format).toBe("b64_json");
     const payload = await result.response.json();
     expect(payload.data[0].b64_json).toBe(B64);
+  });
+
+  it("sanitizes container error text so the cookie never reaches the client", async () => {
+    const result = await generate(
+      { model: "gemini-auto", prompt: "leak" },
+      { apiKey: "SECRETCOOKIE123", providerSpecificData: { baseUrl } }
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.status).toBe(500);
+    expect(result.error).not.toContain("SECRETCOOKIE123");
+    expect(result.error).toContain("[redacted]");
   });
 
   it("surfaces a container error instead of a broken image", async () => {

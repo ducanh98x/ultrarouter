@@ -22,10 +22,15 @@ vi.mock("@/lib/dataDir.js", () => ({
   DATA_DIR: `${process.env.TEMP || process.env.TMPDIR || "/tmp"}/ultrarouter-test-image-tag`,
 }));
 
+const healthMocks = vi.hoisted(() => ({
+  clearInputImagesCache: vi.fn(),
+}));
+
 vi.mock("@/lib/geminiWebApi/health", () => ({
   checkHealth: vi.fn(async () => ({ ok: true })),
   fetchModels: vi.fn(async () => ({ ok: true, models: [{ id: "gemini-auto" }] })),
   testInstance: vi.fn(),
+  clearInputImagesCache: healthMocks.clearInputImagesCache,
 }));
 
 const { __setDockerForTests, updateInstance } = await import(
@@ -106,6 +111,13 @@ describe("gemini-web-api instance image tag", () => {
     const patch = mocks.updateProviderConnection.mock.calls.at(-1)[1];
     expect(patch.providerSpecificData.image).toBe(BUILT_IMAGE);
     expect(result.image).toBe(BUILT_IMAGE);
+
+    // The recreated container keeps the same origin, so the cached
+    // `inputImages` capability must be dropped or an old image's verdict
+    // sticks for five minutes.
+    expect(healthMocks.clearInputImagesCache).toHaveBeenCalledWith(
+      "http://127.0.0.1:41001/openai/v1"
+    );
   });
 
   it("does not recreate when the update leaves the image unchanged", async () => {

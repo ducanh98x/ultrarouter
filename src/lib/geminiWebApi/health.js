@@ -46,10 +46,26 @@ const inputImagesCache = new Map();
 const inputImagesInflight = new Map();
 const HEALTH_CHECK_FAILED_MESSAGE = "container health check failed; retry";
 
-/** Drop the cached capabilities (tests, or after a container restart). */
-export function clearInputImagesCache() {
-  inputImagesCache.clear();
-  inputImagesInflight.clear();
+/**
+ * Drop the cached capabilities. Pass the connection's base URL (or any URL on
+ * the container's origin) after a recreate/restart/delete, because the same
+ * host port can come back with a different image; omit it to clear every
+ * origin (tests, or a process-wide reset).
+ */
+export function clearInputImagesCache(baseUrl) {
+  if (!baseUrl) {
+    inputImagesCache.clear();
+    inputImagesInflight.clear();
+    return;
+  }
+  let origin;
+  try {
+    origin = originOf(baseUrl);
+  } catch {
+    return;
+  }
+  inputImagesCache.delete(origin);
+  inputImagesInflight.delete(origin);
 }
 
 function healthCheckError(cause) {

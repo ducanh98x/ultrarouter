@@ -13,7 +13,7 @@ import {
 } from "@/lib/localDb";
 import { createDocker } from "./docker.js";
 import { normalizeAuthUser, parseGeminiCookie } from "./cookies.js";
-import { checkHealth, fetchModels, testInstance } from "./health.js";
+import { checkHealth, clearInputImagesCache, fetchModels, testInstance } from "./health.js";
 import { pickContainerErrorLine } from "./logs.js";
 import {
   LABEL_CONNECTION,
@@ -394,6 +394,7 @@ export async function createInstance(payload = {}) {
     lastErrorAt: healthy ? null : new Date().toISOString(),
     errorCode: healthy ? null : "UNHEALTHY",
   });
+  clearInputImagesCache(baseUrl);
 
   return {
     connection: toPublicConnection(updated || connection),
@@ -465,6 +466,10 @@ async function recreateInstance({ docker, connection, next }) {
     lastErrorAt: healthy ? null : new Date().toISOString(),
     errorCode: healthy ? null : "UNHEALTHY",
   });
+  // The same host port can now serve a different image (patched ↔ GHCR), so a
+  // cached `inputImages: false` would reject images for five minutes and a
+  // stale `true` would forward images into a container that ignores them.
+  clearInputImagesCache(baseUrl);
 
   return updated;
 }
@@ -552,6 +557,7 @@ export async function deleteInstance(id) {
   await docker.removeContainer(containerName).catch(() => {});
   await docker.removeVolume(volumeNameFor(connection.id)).catch(() => {});
   await deleteProviderConnection(connection.id);
+  if (data.baseUrl) clearInputImagesCache(data.baseUrl);
   return { ok: true };
 }
 
@@ -607,7 +613,7 @@ export async function restartInstance(id) {
 
   const baseUrl = data.baseUrl || baseUrlFor(data.hostPort);
   const healthy = baseUrl ? await waitForHealth(baseUrl) : false;
-  return updateProviderConnection(connection.id, {
+  const updated = await updateProviderConnection(connection.id, {
     isActive: true,
     testStatus: healthy ? "active" : "error",
     lastError: healthy ? null : "Container restarted but /health did not respond.",
@@ -615,6 +621,8 @@ export async function restartInstance(id) {
     errorCode: healthy ? null : "UNHEALTHY",
     providerSpecificData: { ...data, lastContainerState: healthy ? "running" : "unhealthy" },
   });
+  if (baseUrl) clearInputImagesCache(baseUrl);
+  return updated;
 }
 
 export async function getInstanceLogs(id, tail = 200) {

@@ -24,8 +24,8 @@ const GEMINI_WEB_API_PROVIDER = "gemini-web-api";
 const NO_AUTH_VIDEO_PROVIDERS = new Set(["veoaifree-web"]);
 import * as log from "../utils/logger.js";
 
-// Video generation is xAI-only today; requests without a provider prefix
-// (bare model id, or multipart bodies we deliberately don't parse) land here.
+// Requests without a resolvable provider prefix (a bare model id, or a body
+// with no model at all) keep the historical xAI default.
 const DEFAULT_VIDEO_PROVIDER = "xai";
 
 /**
@@ -52,6 +52,21 @@ const CREATE_ROTATION_STATUSES = new Set([
   HTTP_STATUS.RATE_LIMITED,
 ]);
 
+// A container rejects a model this Google account does not expose before it
+// creates a job, and answers 503 when it is unreachable or its session is not
+// ready yet. Both are safe to retry on another account.
+const PRE_JOB_MODEL_REJECTION_RE = /unsupported gemini model/i;
+const VIDEO_JOB_BUSY_RE = /another video job is running/i;
+
+function shouldRotateVideoCreate(status, error, shouldFallback) {
+  if (!shouldFallback) return false;
+  if (CREATE_ROTATION_STATUSES.has(status)) return true;
+  if (status === HTTP_STATUS.BAD_REQUEST && PRE_JOB_MODEL_REJECTION_RE.test(String(error || ""))) {
+    return true;
+  }
+  return status === HTTP_STATUS.SERVICE_UNAVAILABLE;
+}
+
 async function requireValidApiKey(request) {
   const apiKey = extractApiKey(request);
   const settings = await getSettings();
@@ -63,10 +78,66 @@ async function requireValidApiKey(request) {
   return null;
 }
 
+function formString(form, name) {
+  const value = form.get(name);
+  return typeof value === "string" ? value : null;
+}
+
+async function formValueToDataUrl(value) {
+  if (typeof value === "string") return value;
+  if (!value || typeof value.arrayBuffer !== "function") return null;
+  const bytes = Buffer.from(await value.arrayBuffer());
+  if (!bytes.length) return null;
+  const type = value.type || "application/octet-stream";
+  return `data:${type};base64,${bytes.toString("base64")}`;
+}
+
+/**
+ * Read a multipart video form into the JSON shape the Gemini Web container
+ * accepts. The original bytes stay untouched for every other provider; this
+ * only runs to learn `model` (OpenAI SDK clients send multipart) and to build
+ * the container body when that model routes to `gemini-web-api`.
+ */
+async function parseMultipartVideoBody(raw, contentType) {
+  let form;
+  try {
+    form = await new Response(raw, { headers: { "content-type": contentType } }).formData();
+  } catch {
+    return null;
+  }
+
+  const body = {};
+  const model = formString(form, "model");
+  if (model) body.model = model;
+  const prompt = formString(form, "prompt");
+  if (prompt) body.prompt = prompt;
+  for (const field of ["size", "aspect_ratio"]) {
+    const value = formString(form, field);
+    if (value) body[field] = value;
+  }
+  const seconds = formString(form, "seconds");
+  if (seconds) {
+    const parsedSeconds = Number(seconds);
+    body.seconds = Number.isFinite(parsedSeconds) ? parsedSeconds : seconds;
+  }
+
+  const images = [];
+  for (const field of ["input_reference", "images", "image"]) {
+    for (const value of form.getAll(field)) {
+      const image = await formValueToDataUrl(value);
+      if (image) images.push(image);
+    }
+  }
+  if (images.length) body.images = images;
+
+  return body;
+}
+
 /**
  * Read the request body once, byte-preserving.
  * JSON bodies are additionally parsed so the `model` provider prefix can be
- * resolved (and stripped) — everything else is forwarded exactly as received.
+ * resolved (and stripped). Multipart bodies are parsed from the same bytes only
+ * to read `model`/form fields; what is forwarded still depends on the provider.
  */
 async function readForwardableBody(request) {
   const contentType = request.headers.get("content-type") || "";
@@ -78,12 +149,18 @@ async function readForwardableBody(request) {
     } catch {
       return { error: errorResponse(HTTP_STATUS.BAD_REQUEST, "Invalid JSON body") };
     }
-    return { raw, parsed, contentType };
+    return { raw, parsed, contentType, json: true };
   }
-  // Multipart (or any other content type): forward the exact bytes — parsing
-  // and re-encoding FormData would change the multipart boundary.
   const buf = Buffer.from(await request.arrayBuffer());
-  return { raw: buf, parsed: null, contentType };
+  const multipart = /multipart\/form-data/i.test(contentType);
+  // Multipart (or any other content type) is forwarded byte-identically to
+  // providers that expect it — re-encoding FormData would change the boundary.
+  return {
+    raw: buf,
+    parsed: multipart ? await parseMultipartVideoBody(buf, contentType) : null,
+    contentType,
+    json: false,
+  };
 }
 
 async function resolveVideoProvider(parsedBody) {
@@ -157,7 +234,7 @@ export async function handleVideoCreate(request, action) {
   const { provider, model } = resolved;
 
   // Per-key access control: the routed provider/model must be listed. A body
-  // we cannot read a model from (multipart) is denied for restricted keys.
+  // with no readable model is denied for restricted keys.
   const keyAccessDenied = await enforceKeyAccessResolved(
     await getKeyAccessContext(request), bodyInfo.parsed?.model ? String(bodyInfo.parsed.model) : "", provider, model
   );
@@ -166,8 +243,18 @@ export async function handleVideoCreate(request, action) {
   // Strip the provider prefix (e.g. "xai/grok-imagine-video") before forwarding;
   // otherwise forward the original bytes untouched.
   let forwardBody = bodyInfo.raw;
-  if (bodyInfo.parsed && model && bodyInfo.parsed.model !== model) {
+  let forwardContentType = bodyInfo.contentType || null;
+  if (bodyInfo.json && bodyInfo.parsed && model && bodyInfo.parsed.model !== model) {
     forwardBody = JSON.stringify({ ...bodyInfo.parsed, model });
+  }
+  // A multipart create for the loopback container becomes JSON: the container
+  // reads `images` data URLs, not uploaded parts. Image files were converted
+  // above; the adapter still validates them and checks the capability.
+  if (!bodyInfo.json && provider === GEMINI_WEB_API_PROVIDER && bodyInfo.parsed) {
+    const containerBody = { ...bodyInfo.parsed };
+    delete containerBody.model;
+    forwardBody = JSON.stringify({ ...containerBody, ...(model ? { model } : {}) });
+    forwardContentType = "application/json";
   }
 
   const preferredConnectionId = request.headers.get("x-connection-id") || null;
@@ -179,7 +266,7 @@ export async function handleVideoCreate(request, action) {
       provider,
       action,
       rawBody: forwardBody,
-      contentType: bodyInfo.contentType || null,
+      contentType: forwardContentType,
       idempotencyKey: null,
       credentials: null,
       signal: request.signal,
@@ -214,7 +301,7 @@ export async function handleVideoCreate(request, action) {
       provider,
       action,
       rawBody: forwardBody,
-      contentType: bodyInfo.contentType || null,
+      contentType: forwardContentType,
       idempotencyKey,
       credentials: refreshedCredentials,
       signal: request.signal,
@@ -238,12 +325,19 @@ export async function handleVideoCreate(request, action) {
       return withConnectionHeader(shaped, credentials.connectionId);
     }
 
+    // The container allows one running video job per account. That is a
+    // property of this request, not a broken credential: do not lock the model
+    // or rotate (another account can be just as busy).
+    if (result.status === HTTP_STATUS.RATE_LIMITED && VIDEO_JOB_BUSY_RE.test(String(result.error || ""))) {
+      return result.response;
+    }
+
     // Record the failure (dashboard shows lastError/errorCode → user sees re-auth is needed)
     const { shouldFallback } = await markAccountUnavailable(
       credentials.connectionId, result.status, sanitizeSecrets(result.error, refreshedCredentials), provider, model
     );
 
-    if (shouldFallback && CREATE_ROTATION_STATUSES.has(result.status)) {
+    if (shouldRotateVideoCreate(result.status, result.error, shouldFallback)) {
       excludeConnectionIds.add(credentials.connectionId);
       lastError = result.error;
       lastStatus = result.status;
@@ -267,7 +361,10 @@ export async function handleVideoGet(request, requestId) {
 
   // A Gemini Web API job id encodes its owning connection, so poll without any
   // custom header. Everything else keeps the historical provider resolution.
+  // A `gwa_` id that fails decoding is never a raw container id and must not
+  // fall through to the xAI default (which would forward it upstream).
   const geminiJob = decodeGeminiJobId(requestId);
+  if (!geminiJob && String(requestId).startsWith("gwa_")) return unknownVideoIdResponse();
   let provider;
   let credentials;
   let upstreamRequestId = requestId;
@@ -310,9 +407,14 @@ export async function handleVideoGet(request, requestId) {
     return withConnectionHeader(shaped, credentials.connectionId);
   }
 
-  await markAccountUnavailable(
-    credentials.connectionId, result.status, sanitizeSecrets(result.error, refreshedCredentials), provider, null
-  );
+  // An expired/unknown job id (in-memory store, one-hour retention) is normal
+  // and says nothing about the credential. Locking the whole connection here
+  // would also remove it from chat/image rotation for two minutes.
+  if (result.status !== HTTP_STATUS.NOT_FOUND && result.status !== 410) {
+    await markAccountUnavailable(
+      credentials.connectionId, result.status, sanitizeSecrets(result.error, refreshedCredentials), provider, null
+    );
+  }
   return result.response;
 }
 

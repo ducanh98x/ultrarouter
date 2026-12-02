@@ -1,4 +1,4 @@
-import { createErrorResult, parseUpstreamError, formatProviderError } from "../utils/error.js";
+import { createErrorResult, parseUpstreamError, formatProviderError, sanitizeSecrets } from "../utils/error.js";
 import { HTTP_STATUS } from "../config/runtimeConfig.js";
 import { refreshWithRetry } from "../services/tokenRefresh.js";
 import { getExecutor } from "../executors/index.js";
@@ -93,7 +93,7 @@ export async function handleImageGenerationCore({
       };
     } catch (error) {
       const status = error.status || HTTP_STATUS.BAD_GATEWAY;
-      const errMsg = formatProviderError(error, provider, model, status);
+      const errMsg = sanitizeSecrets(formatProviderError(error, provider, model, status), credentials);
       log?.debug?.("IMAGE", `Executor error: ${errMsg}`);
       return createErrorResult(status, errMsg, error.resetsAtMs);
     }
@@ -111,7 +111,7 @@ export async function handleImageGenerationCore({
   } catch (error) {
     return createErrorResult(
       error.status || HTTP_STATUS.BAD_REQUEST,
-      error.message || `Invalid ${provider} image request`
+      sanitizeSecrets(error.message || `Invalid ${provider} image request`, credentials)
     );
   }
 
@@ -126,7 +126,7 @@ export async function handleImageGenerationCore({
       ...(adapter.timeoutMs ? { signal: AbortSignal.timeout(adapter.timeoutMs) } : {}),
     });
   } catch (error) {
-    const errMsg = formatProviderError(error, provider, model, HTTP_STATUS.BAD_GATEWAY);
+    const errMsg = sanitizeSecrets(formatProviderError(error, provider, model, HTTP_STATUS.BAD_GATEWAY), credentials);
     log?.debug?.("IMAGE", `Fetch error: ${errMsg}`);
     return createErrorResult(HTTP_STATUS.BAD_GATEWAY, errMsg);
   }
@@ -192,7 +192,7 @@ export async function handleImageGenerationCore({
 
   if (!providerResponse.ok) {
     const { statusCode, message } = await parseUpstreamError(providerResponse);
-    const errMsg = formatProviderError(new Error(message), provider, model, statusCode);
+    const errMsg = sanitizeSecrets(formatProviderError(new Error(message), provider, model, statusCode), credentials);
     log?.debug?.("IMAGE", `Provider error: ${errMsg}`);
     return createErrorResult(statusCode, errMsg);
   }
@@ -220,7 +220,10 @@ export async function handleImageGenerationCore({
       parsed = await providerResponse.json();
     }
   } catch (parseError) {
-    return createErrorResult(HTTP_STATUS.BAD_GATEWAY, parseError.message || `Invalid response from ${provider}`);
+    return createErrorResult(
+      HTTP_STATUS.BAD_GATEWAY,
+      sanitizeSecrets(parseError.message || `Invalid response from ${provider}`, credentials)
+    );
   }
 
   if (onRequestSuccess) await onRequestSuccess();

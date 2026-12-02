@@ -20,7 +20,10 @@ const UNSUPPORTED_IMAGES_MESSAGE =
 
 const PUBLIC_ID_RE = /^gwa_([A-Za-z0-9_-]+)$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const UPSTREAM_ID_RE = /^[a-z0-9]+$/;
+// The container prefixes video ids with `video_` and suffixes 32 lowercase hex
+// characters (`video_<32hex>`); older/raw ids are shorter. Underscores are part
+// of the real contract, while `/`, `.`, uppercase and empty stay invalid.
+const UPSTREAM_ID_RE = /^[a-z0-9_]{1,64}$/;
 
 /** Connection base (`.../openai/v1`) → the video collection (`.../openai/v1/videos`). */
 function normalizeBaseUrl(value) {

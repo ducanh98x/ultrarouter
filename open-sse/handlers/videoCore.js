@@ -1,4 +1,5 @@
-import { createErrorResult } from "../utils/error.js";
+import { createErrorResult, sanitizeSecrets } from "../utils/error.js";
+export { sanitizeSecrets } from "../utils/error.js";
 import { HTTP_STATUS } from "../config/runtimeConfig.js";
 import { refreshTokenByProvider } from "../services/tokenRefresh.js";
 import { PROVIDER_MEDIA } from "../providers/index.js";
@@ -91,19 +92,6 @@ async function executeExecutorDrivenVideo({ provider, rawBody, credentials, sign
     const status = error?.status && Number.isInteger(error.status) ? error.status : 502;
     return createErrorResult(status, `[${provider}] ${message}`);
   }
-}
-
-/** Strip bearer tokens / obvious secrets from text destined for clients or logs. */
-export function sanitizeSecrets(text, credentials = null) {
-  if (!text) return text;
-  let out = String(text).replace(/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, "Bearer [redacted]");
-  for (const key of ["accessToken", "refreshToken", "apiKey"]) {
-    const secret = credentials?.[key];
-    if (typeof secret === "string" && secret.length >= 8) {
-      out = out.split(secret).join("[redacted]");
-    }
-  }
-  return out;
 }
 
 function buildUpstreamUrl(config, action, requestId) {

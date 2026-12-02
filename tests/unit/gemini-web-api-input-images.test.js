@@ -6,7 +6,7 @@
 // container origin, so a rebuilt container is picked up without pressing Test.
 import http from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { checkInputImagesSupport } from "@/lib/geminiWebApi/health.js";
+import { checkInputImagesSupport, clearInputImagesCache } from "@/lib/geminiWebApi/health.js";
 import { handleImageGenerationCore } from "open-sse/handlers/imageGenerationCore.js";
 import { handleVideoProxyCore } from "open-sse/handlers/videoCore.js";
 import { getExecutor } from "open-sse/executors/index.js";
@@ -46,7 +46,7 @@ function startContainer({ inputImages, mediaResponse, healthStatus = 200 } = {})
       const reply = mediaResponse || (
         req.url.endsWith("/images/generations")
           ? { created: 1700000000, data: [{ b64_json: "AAA" }] }
-          : { id: "abc123", status: "in_progress" }
+          : { id: "video_0123456789abcdef0123456789abcdef", status: "in_progress" }
       );
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(reply));
@@ -165,6 +165,36 @@ describe("gemini-web-api inputImages capability", () => {
 
     await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("invalidates one container origin without dropping the others", async () => {
+    const fetchOne = vi.fn(async () => jsonResponse({ capabilities: { inputImages: true } }));
+    const fetchTwo = vi.fn(async () => jsonResponse({ capabilities: { inputImages: true } }));
+    const one = "http://invalidate-one.invalid/openai/v1";
+    const two = "http://invalidate-two.invalid/openai/v1";
+
+    await checkInputImagesSupport(one, { fetchImpl: fetchOne });
+    await checkInputImagesSupport(two, { fetchImpl: fetchTwo });
+    clearInputImagesCache(one);
+
+    await checkInputImagesSupport(one, { fetchImpl: fetchOne });
+    await checkInputImagesSupport(two, { fetchImpl: fetchTwo });
+    expect(fetchOne).toHaveBeenCalledTimes(2);
+    expect(fetchTwo).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears every cached origin when called without a base URL", async () => {
+    const fetchOne = vi.fn(async () => jsonResponse({ capabilities: { inputImages: true } }));
+    const fetchTwo = vi.fn(async () => jsonResponse({ capabilities: { inputImages: true } }));
+
+    await checkInputImagesSupport("http://invalidate-all-one.invalid/openai/v1", { fetchImpl: fetchOne });
+    await checkInputImagesSupport("http://invalidate-all-two.invalid/openai/v1", { fetchImpl: fetchTwo });
+    clearInputImagesCache();
+
+    await checkInputImagesSupport("http://invalidate-all-one.invalid/openai/v1", { fetchImpl: fetchOne });
+    await checkInputImagesSupport("http://invalidate-all-two.invalid/openai/v1", { fetchImpl: fetchTwo });
+    expect(fetchOne).toHaveBeenCalledTimes(2);
+    expect(fetchTwo).toHaveBeenCalledTimes(2);
   });
 
   it("probes a loopback container with undici, not the app's global fetch", async () => {
