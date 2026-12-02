@@ -52,7 +52,7 @@ function StatusDot({ instance }) {
   return <span className={`inline-block size-2 rounded-full ${STATE_TONE[state] || "bg-text-muted"}`} />;
 }
 
-function InstanceForm({ mode, initial, proxyPools, imageDefault, busy, onCancel, onSubmit }) {
+function InstanceForm({ mode, initial, proxyPools, imageDefault, builtImage, busy, onCancel, onSubmit }) {
   const [form, setForm] = useState(() => ({
     name: initial?.name || "",
     cookie: "",
@@ -221,6 +221,21 @@ function InstanceForm({ mode, initial, proxyPools, imageDefault, busy, onCancel,
         onChange={(event) => set("image", event.target.value)}
         hint={translate("Pulled only when missing; use the card button to update.")}
       />
+
+      {builtImage && builtImage !== form.image && (
+        <div className="flex flex-wrap items-center gap-2 rounded-[10px] border border-border-subtle bg-bg px-3 py-2 text-xs">
+          <span className="text-text-muted">{translate("Built image")}:</span>
+          <code className="break-all rounded bg-surface-2 px-1 text-text-main">{builtImage}</code>
+          <Button
+            size="xs"
+            variant="secondary"
+            onClick={() => set("image", builtImage)}
+            disabled={busy}
+          >
+            {translate("Apply built image")}
+          </Button>
+        </div>
+      )}
 
       {error && <p className="text-xs text-red-500 break-words">{error}</p>}
 
@@ -559,7 +574,7 @@ export default function GeminiWebApiCard({
         {builtTag && (
           <p className="text-text-muted break-all">
             {translate("Built image")}: <code className="rounded bg-surface-2 px-1">{builtTag}</code>{" "}
-            {translate("use it as the Docker image when creating an instance")}
+            {translate("open Edit on an instance and apply it to switch that instance")}
           </p>
         )}
       </div>
@@ -685,6 +700,7 @@ export default function GeminiWebApiCard({
           mode="create"
           proxyPools={proxyPools}
           imageDefault={imageDefault}
+          builtImage={builtTag}
           busy={busy === "create"}
           onCancel={() => setShowAdd(false)}
           onSubmit={handleCreate}
@@ -704,6 +720,7 @@ export default function GeminiWebApiCard({
             initial={editTarget}
             proxyPools={proxyPools}
             imageDefault={imageDefault}
+            builtImage={builtTag}
             busy={busy === "edit"}
             onCancel={() => setEditTarget(null)}
             onSubmit={(payload) => handleEdit(editTarget.id, payload)}
