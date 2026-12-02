@@ -4,6 +4,7 @@ import { refreshWithRetry } from "../services/tokenRefresh.js";
 import { getExecutor } from "../executors/index.js";
 import { getImageAdapter } from "./imageProviders/index.js";
 import { urlToBase64 } from "./imageProviders/_base.js";
+import { fetch as undiciFetch } from "undici";
 
 function serializeRequestBody(requestBody) {
   if (typeof FormData !== "undefined" && requestBody instanceof FormData) return requestBody;
@@ -51,6 +52,10 @@ export async function handleImageGenerationCore({
       `Provider '${provider}' does not support image generation`
     );
   }
+
+  // Local adapters (loopback containers) bypass the app's global fetch, which
+  // can route 127.0.0.1 through the outbound proxy.
+  const doFetch = adapter.local ? undiciFetch : fetch;
 
   // Executor-delegating adapters: skip manual URL/headers/body, use the proven executor flow
   if (adapter.useExecutor && adapter.executeViaExecutor) {
@@ -110,10 +115,11 @@ export async function handleImageGenerationCore({
 
   let providerResponse;
   try {
-    providerResponse = await fetch(url, {
+    providerResponse = await doFetch(url, {
       method: "POST",
       headers,
       body: serializeRequestBody(requestBody),
+      ...(adapter.timeoutMs ? { signal: AbortSignal.timeout(adapter.timeoutMs) } : {}),
     });
   } catch (error) {
     const errMsg = formatProviderError(error, provider, model, HTTP_STATUS.BAD_GATEWAY);
@@ -144,10 +150,11 @@ export async function handleImageGenerationCore({
         const retryBody = await adapter.buildBody(model, body);
         const retryHeaders = adapter.buildHeaders(credentials, retryBody, model, body);
         const retryUrl = adapter.buildUrl(model, credentials, body);
-        providerResponse = await fetch(retryUrl, {
+        providerResponse = await doFetch(retryUrl, {
           method: "POST",
           headers: retryHeaders,
           body: serializeRequestBody(retryBody),
+          ...(adapter.timeoutMs ? { signal: AbortSignal.timeout(adapter.timeoutMs) } : {}),
         });
       } catch {
         log?.warn?.("TOKEN", `${provider.toUpperCase()} | retry after refresh failed`);
@@ -165,10 +172,11 @@ export async function handleImageGenerationCore({
       log?.warn?.("IMAGE", `${provider.toUpperCase()} | ${model} | retrying with fallback request`);
       try {
         const fallbackHeaders = adapter.buildHeaders(credentials, fallbackBody, model, body);
-        providerResponse = await fetch(url, {
+        providerResponse = await doFetch(url, {
           method: "POST",
           headers: fallbackHeaders,
           body: serializeRequestBody(fallbackBody),
+          ...(adapter.timeoutMs ? { signal: AbortSignal.timeout(adapter.timeoutMs) } : {}),
         });
         requestBody = fallbackBody;
         headers = fallbackHeaders;
