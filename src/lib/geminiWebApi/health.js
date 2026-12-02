@@ -2,6 +2,8 @@ import { fetch as undiciFetch } from "undici";
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const CHAT_TIMEOUT_MS = 120_000;
+const GEMINI_APP_URL = "https://gemini.google.com";
+const SESSION_CHECK_TIMEOUT_MS = 12_000;
 
 /**
  * Fetch a local container endpoint directly. This intentionally uses undici's
@@ -89,10 +91,72 @@ export function mapStatus(status) {
 }
 
 /**
+ * Ask Google directly whether the pasted cookie still signs this browser
+ * session in to Gemini. The container reports a bare "HTTP 400" when Google
+ * refuses the session during model discovery, which reads like a bug; a
+ * cookie that authenticates on google.com but is redirected to the sign-in
+ * page for gemini.google.com needs a fresh copy, not a restart.
+ *
+ * `fetchImpl` is injectable so tests never touch the network.
+ */
+export async function checkGeminiSession({ cookie, authUser = "", fetchImpl } = {}) {
+  const value = String(cookie || "").trim();
+  if (!value) return { signedOut: false, reason: "no_cookie" };
+
+  const slot = String(authUser || "").trim();
+  const url = `${GEMINI_APP_URL}${slot ? `/u/${slot}` : ""}/app?hl=en`;
+  const doFetch = fetchImpl || undiciFetch;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error("timeout")), SESSION_CHECK_TIMEOUT_MS);
+  try {
+    const response = await doFetch(url, {
+      method: "GET",
+      redirect: "manual",
+      signal: controller.signal,
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "X-Same-Domain": "1",
+        Cookie: value,
+      },
+    });
+
+    const location = response.headers?.get?.("location") || "";
+    if (response.status >= 300 && response.status < 400 && /accounts\.google\.com/i.test(location)) {
+      return { signedOut: true, reason: "signin_redirect", status: response.status };
+    }
+    if (!response.ok) return { signedOut: false, reason: `http_${response.status}` };
+
+    const body = await response.text();
+    if (/"SNlM0e"\s*:/.test(body)) return { signedOut: false, reason: "ok" };
+    return { signedOut: true, reason: "no_session_token", status: response.status };
+  } catch (error) {
+    return { signedOut: false, reason: error?.message || "session_check_failed" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const SIGNED_OUT_MESSAGE =
+  "Gemini signed this cookie out: gemini.google.com redirects to the Google sign-in page even though the cookie still works on other Google sites. Copy the complete Cookie header again from an active Gemini tab (DevTools → Network → batchexecute?rpcids=otAQ7b) and save it; if the tab URL has /u/N/, set the account slot to N as well.";
+
+async function cookieSessionState(connection, fetchImpl) {
+  const cookie = connection?.apiKey;
+  if (!cookie) return { signedOut: false, reason: "no_cookie" };
+  return checkGeminiSession({
+    cookie,
+    authUser: connection?.providerSpecificData?.authUser || "",
+    fetchImpl,
+  });
+}
+
+/**
  * Health + cookie check for one connection. `deep` sends a tiny chat request,
  * which consumes one Gemini Web request but proves the cookie end to end.
  */
-export async function testInstance(connection, { deep = false, model = "" } = {}) {
+export async function testInstance(connection, { deep = false, model = "", sessionFetch } = {}) {
   const baseUrl = connection?.providerSpecificData?.baseUrl;
   if (!baseUrl) {
     return {
@@ -135,6 +199,18 @@ export async function testInstance(connection, { deep = false, model = "" } = {}
     };
   }
   if (!models.ok) {
+    if ([400, 401, 403].includes(models.status)) {
+      const session = await cookieSessionState(connection, sessionFetch);
+      if (session.signedOut) {
+        return {
+          ok: false,
+          stage: "cookie",
+          httpStatus: models.status,
+          code: "COOKIE_SIGNED_OUT",
+          message: SIGNED_OUT_MESSAGE,
+        };
+      }
+    }
     return {
       ok: false,
       stage: "cookie",
@@ -144,11 +220,21 @@ export async function testInstance(connection, { deep = false, model = "" } = {}
     };
   }
   if (models.models.length === 0) {
+    const session = await cookieSessionState(connection, sessionFetch);
+    if (session.signedOut) {
+      return {
+        ok: false,
+        stage: "cookie",
+        code: "COOKIE_SIGNED_OUT",
+        message: SIGNED_OUT_MESSAGE,
+      };
+    }
     return {
       ok: false,
       stage: "cookie",
       code: "NO_MODELS",
-      message: "Gemini returned no models; the session may still be initializing or the cookie is invalid.",
+      message:
+        "Gemini returned no models; the session may still be initializing or the cookie is invalid.",
     };
   }
 

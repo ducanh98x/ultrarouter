@@ -14,6 +14,7 @@ import {
 import { createDocker } from "./docker.js";
 import { normalizeAuthUser, parseGeminiCookie } from "./cookies.js";
 import { checkHealth, fetchModels, testInstance } from "./health.js";
+import { pickContainerErrorLine } from "./logs.js";
 import {
   LABEL_CONNECTION,
   PROVIDER_ID,
@@ -663,18 +664,39 @@ export async function testConnection(id, { deep = false, model = "" } = {}) {
         ...(connection.providerSpecificData || {}),
         lastHealthAt: new Date().toISOString(),
         lastHealthCode: 200,
+        lastContainerLog: null,
       },
     });
   } else {
+    const containerLog = await readContainerErrorLine(connection);
+    const detail = containerLog ? `${result.message} · container: ${containerLog}` : result.message;
     await updateProviderConnection(connection.id, {
       testStatus: "error",
-      lastError: result.message || "Test failed",
+      lastError: detail || "Test failed",
       lastErrorAt: new Date().toISOString(),
       errorCode: String(result.httpStatus || result.code || "ERROR"),
+      providerSpecificData: {
+        ...(connection.providerSpecificData || {}),
+        lastContainerLog: containerLog || null,
+      },
     });
+    if (containerLog) result.containerLog = containerLog;
   }
 
   return result;
+}
+
+const LOG_TAIL_LINES = 60;
+
+async function readContainerErrorLine(connection) {
+  const containerName = connection?.providerSpecificData?.containerName;
+  if (!containerName) return "";
+  try {
+    const logs = await getDocker().logs(containerName, LOG_TAIL_LINES);
+    return logs?.ok ? pickContainerErrorLine(logs.text) : "";
+  } catch {
+    return "";
+  }
 }
 
 export async function getInstance(id) {
