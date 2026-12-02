@@ -38,15 +38,25 @@ export async function checkHealth(baseUrl) {
   return { ok: response.ok, status: response.status };
 }
 
-// Reference-image support is a property of the running container image. Cache it
-// per origin for five minutes so every request sees a rebuilt container quickly
-// without hitting /health on each call, and so the user never has to press Test.
+// Reference-image support is a property of the running container image. Only a
+// definitive /health answer is cached (5 minutes per origin); a probe error is
+// never cached, so a restarting/busy container recovers on the next request.
 const INPUT_IMAGES_TTL_MS = 5 * 60_000;
 const inputImagesCache = new Map();
+const inputImagesInflight = new Map();
+const HEALTH_CHECK_FAILED_MESSAGE = "container health check failed; retry";
 
 /** Drop the cached capabilities (tests, or after a container restart). */
 export function clearInputImagesCache() {
   inputImagesCache.clear();
+  inputImagesInflight.clear();
+}
+
+function healthCheckError(cause) {
+  const error = new Error(HEALTH_CHECK_FAILED_MESSAGE);
+  error.status = 503;
+  if (cause) error.cause = cause;
+  return error;
 }
 
 /**
@@ -54,32 +64,53 @@ export function clearInputImagesCache() {
  * Older GHCR images omit `capabilities` entirely, which reads as unsupported.
  * Uses undici's local fetch by default so a loopback container never goes
  * through the outbound proxy; `fetchImpl` is injectable for tests.
+ *
+ * A definitive HTTP 200 JSON answer is cached for `ttlMs`; network errors,
+ * timeouts, non-200 responses and unparseable JSON throw a 503-shaped error and
+ * are not cached. Concurrent callers for the same origin share one probe.
  */
 export async function checkInputImagesSupport(baseUrl, { fetchImpl, ttlMs = INPUT_IMAGES_TTL_MS } = {}) {
   let origin;
   try {
     origin = originOf(baseUrl);
-  } catch {
-    return false;
+  } catch (error) {
+    throw healthCheckError(error);
   }
 
   const cached = inputImagesCache.get(origin);
-  if (cached && cached.expiresAt > Date.now()) return cached.supported;
-
-  const doFetch = typeof fetchImpl === "function" ? fetchImpl : localFetch;
-  let supported = false;
-  try {
-    const response = await doFetch(`${origin}/health`, { timeoutMs: 5_000 });
-    if (response?.ok) {
-      const data = await readJson(response);
-      supported = data?.capabilities?.inputImages === true;
-    }
-  } catch {
-    supported = false;
+  if (cached) {
+    if (cached.expiresAt > Date.now()) return cached.supported;
+    inputImagesCache.delete(origin);
   }
 
-  inputImagesCache.set(origin, { supported, expiresAt: Date.now() + ttlMs });
-  return supported;
+  const pending = inputImagesInflight.get(origin);
+  if (pending) return pending;
+
+  const probe = (async () => {
+    const doFetch = typeof fetchImpl === "function" ? fetchImpl : localFetch;
+
+    let response;
+    try {
+      response = await doFetch(`${origin}/health`, { timeoutMs: 5_000 });
+    } catch (error) {
+      throw healthCheckError(error);
+    }
+    if (!response?.ok) throw healthCheckError(new Error(`HTTP ${response?.status ?? "error"}`));
+
+    const data = await readJson(response);
+    if (!data || typeof data !== "object") throw healthCheckError(new Error("invalid /health payload"));
+
+    const supported = data.capabilities?.inputImages === true;
+    inputImagesCache.set(origin, { supported, expiresAt: Date.now() + ttlMs });
+    return supported;
+  })();
+
+  inputImagesInflight.set(origin, probe);
+  try {
+    return await probe;
+  } finally {
+    inputImagesInflight.delete(origin);
+  }
 }
 
 export async function fetchModels(baseUrl, { timeoutMs } = {}) {

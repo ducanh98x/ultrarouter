@@ -189,7 +189,7 @@ export async function handleVideoProxyCore({
       await adapter.validate({ rawBody, credentials });
     } catch (error) {
       return createErrorResult(
-        HTTP_STATUS.BAD_REQUEST,
+        error?.status || HTTP_STATUS.BAD_REQUEST,
         `[${provider}] ${error?.message || "invalid video request body"}`
       );
     }

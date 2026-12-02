@@ -9,10 +9,10 @@ const creds = { providerSpecificData: { baseUrl: "http://127.0.0.1:41002/openai/
 
 const DATA_URL = "data:image/png;base64,AAA";
 
-function startHealthServer(body) {
+function startHealthServer(body, status = 200) {
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
-      res.writeHead(200, { "content-type": "application/json" });
+      res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(body));
     });
     server.listen(0, "127.0.0.1", () => {
@@ -78,6 +78,26 @@ describe("gemini-web-api image adapter reference images", () => {
     expect(body.images).toEqual([DATA_URL]);
   });
 
+  it("accepts images as a single string instead of dropping it", () => {
+    const body = adapter.buildBody("gemini-auto", { prompt: "cat", images: DATA_URL });
+    expect(body.images).toEqual([DATA_URL]);
+  });
+
+  it("keeps both image and images in the outgoing array", () => {
+    const second = "data:image/jpeg;base64,BBB";
+    const body = adapter.buildBody("gemini-auto", {
+      prompt: "cat",
+      images: [DATA_URL],
+      image: second,
+    });
+    expect(body.images).toEqual([DATA_URL, second]);
+  });
+
+  it("rejects an images field that is neither a string nor an array", () => {
+    expect(() => adapter.buildBody("gemini-auto", { prompt: "cat", images: { url: "x" } }))
+      .toThrow("images must be a data URL string or an array of data URL strings");
+  });
+
   it("keeps the wire shape unchanged when no reference image is present", () => {
     const body = adapter.buildBody("gemini-auto", { prompt: "cat" });
     expect(body).toEqual({
@@ -119,6 +139,21 @@ describe("gemini-web-api image adapter reference images", () => {
       await expect(
         adapter.validate({ prompt: "cat", images: [DATA_URL] }, connection)
       ).rejects.toThrow("container does not support reference images; rebuild the image from source");
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("reports a container health-check failure with a 503 status", async () => {
+    const server = await startHealthServer({ error: "busy" }, 500);
+    try {
+      const connection = { providerSpecificData: { baseUrl: `${server.origin}/openai/v1` } };
+      await expect(
+        adapter.validate({ prompt: "cat", images: [DATA_URL] }, connection)
+      ).rejects.toMatchObject({
+        message: "container health check failed; retry",
+        status: 503,
+      });
     } finally {
       await server.close();
     }

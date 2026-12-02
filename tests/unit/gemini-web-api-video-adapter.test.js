@@ -13,10 +13,10 @@ const CONN = "9c4ab149-4d4a-4de1-aef5-dea46ac495bf";
 const creds = { providerSpecificData: { baseUrl: "http://127.0.0.1:41002/openai/v1" } };
 const DATA_URL = "data:image/png;base64,AAA";
 
-function startHealthServer(body) {
+function startHealthServer(body, status = 200) {
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
-      res.writeHead(200, { "content-type": "application/json" });
+      res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(body));
     });
     server.listen(0, "127.0.0.1", () => {
@@ -158,13 +158,49 @@ describe("gemini-web-api video reference images", () => {
     }
   });
 
-  it("accepts a single image string", async () => {
+  it("accepts a single image string and promotes it to images", async () => {
     const server = await startHealthServer({ status: "ok", capabilities: { inputImages: true } });
     try {
       const connection = { providerSpecificData: { baseUrl: `${server.origin}/openai/v1` } };
-      await expect(
-        validate(JSON.stringify({ prompt: "cat", image: DATA_URL }), connection)
-      ).resolves.toBeUndefined();
+      const rawBody = JSON.stringify({ prompt: "cat", model: "gemini-auto", image: DATA_URL });
+      await expect(validate(rawBody, connection)).resolves.toBeUndefined();
+
+      const plan = adapter.buildRequest({ rawBody, credentials: connection });
+      expect(JSON.parse(plan.body)).toEqual({
+        prompt: "cat",
+        model: "gemini-auto",
+        images: [DATA_URL],
+      });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("promotes a string images field to an array", async () => {
+    const server = await startHealthServer({ status: "ok", capabilities: { inputImages: true } });
+    try {
+      const connection = { providerSpecificData: { baseUrl: `${server.origin}/openai/v1` } };
+      const rawBody = JSON.stringify({ prompt: "cat", images: DATA_URL });
+      await expect(validate(rawBody, connection)).resolves.toBeUndefined();
+
+      const plan = adapter.buildRequest({ rawBody, credentials: connection });
+      expect(JSON.parse(plan.body)).toEqual({ prompt: "cat", images: [DATA_URL] });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("merges image into an existing images array", async () => {
+    const server = await startHealthServer({ status: "ok", capabilities: { inputImages: true } });
+    try {
+      const connection = { providerSpecificData: { baseUrl: `${server.origin}/openai/v1` } };
+      const second = "data:image/jpeg;base64,BBB";
+      const rawBody = JSON.stringify({ prompt: "cat", images: [DATA_URL], image: second });
+      await expect(validate(rawBody, connection)).resolves.toBeUndefined();
+
+      const plan = adapter.buildRequest({ rawBody, credentials: connection });
+      expect(JSON.parse(plan.body).images).toEqual([DATA_URL, second]);
+      expect(JSON.parse(plan.body).image).toBeUndefined();
     } finally {
       await server.close();
     }

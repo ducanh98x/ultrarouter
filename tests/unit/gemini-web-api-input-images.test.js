@@ -20,7 +20,7 @@ function jsonResponse(body, { ok = true, status = 200 } = {}) {
 }
 
 /** Fake loopback container: records every request and answers /health + media. */
-function startContainer({ inputImages, mediaResponse } = {}) {
+function startContainer({ inputImages, mediaResponse, healthStatus = 200 } = {}) {
   const requests = [];
   const server = http.createServer((req, res) => {
     let raw = "";
@@ -30,12 +30,16 @@ function startContainer({ inputImages, mediaResponse } = {}) {
       requests.push(entry);
 
       if (req.url === "/health") {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({
-          status: "ok",
-          service: "gemini-web-to-api",
-          capabilities: inputImages === undefined ? {} : { inputImages },
-        }));
+        res.writeHead(healthStatus, { "content-type": "application/json" });
+        res.end(JSON.stringify(
+          healthStatus === 200
+            ? {
+                status: "ok",
+                service: "gemini-web-to-api",
+                capabilities: inputImages === undefined ? {} : { inputImages },
+              }
+            : { error: "busy" }
+        ));
         return;
       }
 
@@ -123,6 +127,46 @@ describe("gemini-web-api inputImages capability", () => {
     ).resolves.toBe(false);
   });
 
+  it("surfaces a non-200 probe as a 503 and does not cache it", async () => {
+    const base = "http://probe-500.invalid/openai/v1";
+    const failing = vi.fn(async () => jsonResponse({}, { ok: false, status: 500 }));
+    await expect(checkInputImagesSupport(base, { fetchImpl: failing })).rejects.toMatchObject({
+      message: "container health check failed; retry",
+      status: 503,
+    });
+
+    const healthy = vi.fn(async () => jsonResponse({ capabilities: { inputImages: true } }));
+    await expect(checkInputImagesSupport(base, { fetchImpl: healthy })).resolves.toBe(true);
+    expect(healthy).toHaveBeenCalledTimes(1);
+  });
+
+  it("surfaces invalid JSON as a 503 instead of an old-container verdict", async () => {
+    const fetchImpl = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => { throw new Error("bad json"); },
+    }));
+    await expect(
+      checkInputImagesSupport("http://probe-json.invalid/openai/v1", { fetchImpl })
+    ).rejects.toMatchObject({
+      message: "container health check failed; retry",
+      status: 503,
+    });
+  });
+
+  it("dedupes concurrent probes for the same origin", async () => {
+    const base = "http://probe-inflight.invalid/openai/v1";
+    let resolveProbe;
+    const fetchImpl = vi.fn(() => new Promise((resolve) => { resolveProbe = resolve; }));
+
+    const first = checkInputImagesSupport(base, { fetchImpl });
+    const second = checkInputImagesSupport(base, { fetchImpl });
+    resolveProbe(jsonResponse({ capabilities: { inputImages: true } }));
+
+    await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it("probes a loopback container with undici, not the app's global fetch", async () => {
     const server = await startContainer({ inputImages: true });
     global.fetch = vi.fn(() => {
@@ -177,6 +221,40 @@ describe("gemini-web-api image core reference image validation", () => {
       expect(result.status).toBe(400);
       expect(result.error).toContain(CAPABILITY_MESSAGE);
       expect(server.requests.map((r) => r.url)).toEqual(["/health"]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("returns 503 (not the rebuild message) when the probe itself fails", async () => {
+    const server = await startContainer({ healthStatus: 500 });
+    try {
+      const result = await generate(
+        { prompt: "cat", images: [DATA_URL] },
+        `${server.origin}/openai/v1`
+      );
+
+      expect(result.success).toBe(false);
+      expect(result.status).toBe(503);
+      expect(result.error).toContain("container health check failed; retry");
+      expect(result.error).not.toContain(CAPABILITY_MESSAGE);
+      expect(server.requests.map((r) => r.url)).toEqual(["/health"]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("accepts images as a single string", async () => {
+    const server = await startContainer({ inputImages: true });
+    try {
+      const result = await generate(
+        { prompt: "cat", images: DATA_URL },
+        `${server.origin}/openai/v1`
+      );
+
+      expect(result.success).toBe(true);
+      const imageRequest = server.requests.find((r) => r.url.endsWith("/images/generations"));
+      expect(imageRequest.body.images).toEqual([DATA_URL]);
     } finally {
       await server.close();
     }
@@ -263,6 +341,36 @@ describe("gemini-web-api video core reference image validation", () => {
       expect(result.status).toBe(400);
       expect(result.error).toContain(CAPABILITY_MESSAGE);
       expect(server.requests.map((r) => r.url)).toEqual(["/health"]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("returns 503 (not the rebuild message) when the probe itself fails", async () => {
+    const server = await startContainer({ healthStatus: 500 });
+    try {
+      const rawBody = JSON.stringify({ prompt: "cat", images: [DATA_URL] });
+      const result = await generateVideo(rawBody, `${server.origin}/openai/v1`);
+
+      expect(result.success).toBe(false);
+      expect(result.status).toBe(503);
+      expect(result.error).toContain("container health check failed; retry");
+      expect(result.error).not.toContain(CAPABILITY_MESSAGE);
+      expect(server.requests.map((r) => r.url)).toEqual(["/health"]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("promotes a single image string before forwarding", async () => {
+    const server = await startContainer({ inputImages: true });
+    try {
+      const rawBody = JSON.stringify({ prompt: "cat", model: "gemini-auto", image: DATA_URL });
+      const result = await generateVideo(rawBody, `${server.origin}/openai/v1`);
+
+      expect(result.success).toBe(true);
+      const post = server.requests.find((r) => r.method === "POST");
+      expect(post.body).toEqual({ prompt: "cat", model: "gemini-auto", images: [DATA_URL] });
     } finally {
       await server.close();
     }

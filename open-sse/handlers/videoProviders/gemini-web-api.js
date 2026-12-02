@@ -87,12 +87,37 @@ function parseRawBody(rawBody) {
   }
 }
 
-/** `images` (array) or a single `image` string. */
+/** `images` (array or single string) plus a single `image` string. */
 function collectImages(parsed) {
-  const images = [];
-  if (Array.isArray(parsed?.images)) images.push(...parsed.images);
-  if (typeof parsed?.image === "string" && parsed.image) images.push(parsed.image);
+  const raw = parsed?.images;
+  let images;
+  if (Array.isArray(raw)) images = [...raw];
+  else if (typeof raw === "string") images = [raw];
+  else if (raw != null) {
+    throw new Error("images must be a data URL string or an array of data URL strings");
+  } else images = [];
+
+  const single = parsed?.image;
+  if (typeof single === "string") images.push(single);
+  else if (single != null) throw new Error("image must be a data URL string");
   return images;
+}
+
+/**
+ * The container only reads `images`; promote a single `image` / string `images`
+ * to that array. An untouched body is returned byte-identical (text-to-video).
+ */
+function normalizeForwardBody(rawBody) {
+  const parsed = parseRawBody(rawBody);
+  if (!parsed) return rawBody;
+
+  const singleImage = parsed.image != null;
+  if (!singleImage && typeof parsed.images !== "string") return rawBody;
+
+  const images = collectImages(parsed);
+  const rest = { ...parsed };
+  delete rest.image;
+  return JSON.stringify({ ...rest, images });
 }
 
 function assertDataUrls(images) {
@@ -127,7 +152,7 @@ export default {
     }
 
     headers["Content-Type"] = contentType || "application/json";
-    return { method: "POST", url: base, headers, body: rawBody };
+    return { method: "POST", url: base, headers, body: normalizeForwardBody(rawBody) };
   },
 
   // The container returns `{ id, status, ... }` and a loopback content endpoint.

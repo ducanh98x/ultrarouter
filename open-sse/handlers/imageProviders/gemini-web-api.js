@@ -25,11 +25,19 @@ function resolveBaseUrl(credentials) {
   return normalizeBaseUrl(credentials?.providerSpecificData?.baseUrl) || FALLBACK_URL || "";
 }
 
-/** `images` (array) or a single `image` string, in that order. */
+/** `images` (array or single string) plus a single `image` string. */
 function collectImages(body) {
-  const images = [];
-  if (Array.isArray(body?.images)) images.push(...body.images);
-  if (typeof body?.image === "string" && body.image) images.push(body.image);
+  const raw = body?.images;
+  let images;
+  if (Array.isArray(raw)) images = [...raw];
+  else if (typeof raw === "string") images = [raw];
+  else if (raw != null) {
+    throw new Error("images must be a data URL string or an array of data URL strings");
+  } else images = [];
+
+  const single = body?.image;
+  if (typeof single === "string") images.push(single);
+  else if (single != null) throw new Error("image must be a data URL string");
   return images;
 }
 
