@@ -8,6 +8,7 @@ const KIND_SLUG_MAP = {
   "stt": ["stt"],
   "embedding": ["embedding"],
   "image-to-text": ["imageToText"],
+  "video": ["video"],
   "web": ["webSearch", "webFetch"],
 };
 

@@ -24,6 +24,7 @@ import { fetchModels as fetchGeminiWebApiModels } from "@/lib/geminiWebApi/healt
 import { updateProviderCredentials } from "@/sse/services/tokenRefresh";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { capabilitiesFromServiceKind, getCapabilitiesForModel, aggregateComboCapabilities } from "open-sse/providers/capabilities.js";
+import { PROVIDER_MEDIA } from "open-sse/providers/index.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 
 // Qoder shares one live resolver across intl (qoder) and CN (qoder-cn); the
@@ -646,9 +647,14 @@ export async function buildModelsList(kindFilter, options = {}) {
         const customKind = customModelKindById.get(modelId);
         const liveKind = liveModelKindById.get(modelId);
         const kind = customKind || liveKind || staticModelKindById.get(modelId) || inferKindFromUnknownModelId(modelId);
+        // A provider that serves a media kind from its chat models (same ids,
+        // provider-declared mediaModelKinds) publishes them under that kind too.
+        const mediaKinds = PROVIDER_MEDIA[providerId]?.mediaModelKinds || [];
+        const matchesKind = kindFilter.includes(kind)
+          || (kind === LLM_KIND && mediaKinds.some((k) => kindFilter.includes(k)));
         // imageToText custom models stay in the LLM list (vision-capable chat models)
         const allowAsLlm = kind === "imageToText" && kindFilter.includes(LLM_KIND);
-        if (!kindFilter.includes(kind) && !allowAsLlm) continue;
+        if (!matchesKind && !allowAsLlm) continue;
         if (isDisabled(outputAlias, modelId) || isDisabled(staticAlias, modelId) || isDisabled(providerId, modelId)) continue;
 
         const model = {

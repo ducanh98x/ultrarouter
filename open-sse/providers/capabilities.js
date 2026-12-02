@@ -904,6 +904,10 @@ export function getCapabilitiesForModel(provider, model) {
       vision: true,
       search: true,
       reasoning: true,
+      // Same container/model also renders images and video (registry
+      // serviceKinds + mediaModelKinds), so the chat ids advertise both.
+      imageOutput: true,
+      videoOutput: true,
       thinkingFormat: "openai",
       thinkingCanDisable: false,
       contextWindow: 1048576,

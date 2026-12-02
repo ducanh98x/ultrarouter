@@ -18,7 +18,11 @@ export default {
   // with authType "cookie" (the container holds the Google session cookie).
   category: "oauth",
   authType: "cookie",
-  serviceKinds: ["llm"],
+  serviceKinds: ["llm", "image", "video"],
+  // Cùng một container/model phục vụ chat, ảnh và video; không có model riêng.
+  mediaModelKinds: ["image", "video"],
+  imageConfig: { baseUrl: "http://127.0.0.1:4981/openai/v1/images/generations" },
+  videoConfig: { baseUrl: "http://127.0.0.1:4981/openai/v1/videos" },
   authHint:
     "Paste the full Cookie request header copied from a gemini.google.com batchexecute?rpcids= request. The container is created by ultrarouter.",
   transport: {
