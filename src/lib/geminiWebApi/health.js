@@ -38,9 +38,9 @@ export async function checkHealth(baseUrl) {
   return { ok: response.ok, status: response.status };
 }
 
-export async function fetchModels(baseUrl) {
+export async function fetchModels(baseUrl, { timeoutMs } = {}) {
   const normalized = String(baseUrl).replace(/\/+$/, "");
-  const response = await localFetch(`${normalized}/models`);
+  const response = await localFetch(`${normalized}/models`, timeoutMs ? { timeoutMs } : {});
   const data = await readJson(response);
   const models = Array.isArray(data?.data)
     ? data.data

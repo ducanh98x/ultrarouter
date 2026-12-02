@@ -37,10 +37,12 @@ export default {
   },
   // Seed catalog shown before the first live fetch. Live /openai/v1/models from
   // each container replaces this list; it is never used to substitute a model.
+  // Keep the ids in sync with gemini-web-to-api's own picker (v3.3.0 renamed
+  // the 3.x entries to these four roles).
   models: [
     { id: "gemini-auto", name: "Gemini Auto (web)" },
-    { id: "gemini-3.1-pro", name: "Gemini 3.1 Pro (web)" },
-    { id: "gemini-3.7-flash", name: "Gemini 3.7 Flash (web)" },
-    { id: "gemini-3.1-flash-lite", name: "Gemini 3.1 Flash-Lite (web)" },
+    { id: "gemini-everyday-help", name: "Gemini Everyday Help (web)" },
+    { id: "gemini-deeper-analysis", name: "Gemini Deeper Analysis (web)" },
+    { id: "gemini-code-complex-work", name: "Gemini Code & Complex Work (web)" },
   ],
 };

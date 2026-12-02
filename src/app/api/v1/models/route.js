@@ -19,6 +19,8 @@ import { resolveGrokCliModels } from "open-sse/services/grokCliModels.js";
 import { resolveCursorModels } from "open-sse/services/cursorModels.js";
 import { resolveZedModels } from "open-sse/shared/zedAuth.js";
 import { resolveCommandCodeModels } from "open-sse/services/commandcodeModels.js";
+import { listInstances } from "@/lib/geminiWebApi/instances";
+import { fetchModels as fetchGeminiWebApiModels } from "@/lib/geminiWebApi/health";
 import { updateProviderCredentials } from "@/sse/services/tokenRefresh";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { capabilitiesFromServiceKind, getCapabilitiesForModel, aggregateComboCapabilities } from "open-sse/providers/capabilities.js";
@@ -195,6 +197,36 @@ const LIVE_MODEL_RESOLVERS = {
           capabilities: m.supportsTools ? { tools: true } : undefined,
         })),
     };
+  },
+  // One container per account. Union every running instance so the catalog
+  // matches what the account pool actually serves; an empty result (no running
+  // container, or a rejected cookie) falls back to the registry seed.
+  "gemini-web-api": async () => {
+    const listed = await listInstances();
+    const running = listed.instances.filter(
+      (instance) => instance.isActive !== false && instance.container?.state === "running" && instance.baseUrl
+    );
+    if (running.length === 0) return null;
+    // The models list is fetched on every client startup, so one slow container
+    // must not hold the whole catalog: query in parallel with a short timeout.
+    const results = await Promise.all(
+      running.map(async (instance) => {
+        try {
+          return await fetchGeminiWebApiModels(instance.baseUrl, { timeoutMs: 5_000 });
+        } catch (error) {
+          console.log(`Gemini Web API live models failed for ${instance.name || instance.id}: ${error.message}`);
+          return null;
+        }
+      })
+    );
+    const byId = new Map();
+    for (const result of results) {
+      if (!result?.ok) continue;
+      for (const model of result.models) {
+        if (!byId.has(model.id)) byId.set(model.id, model);
+      }
+    }
+    return byId.size ? { models: [...byId.values()] } : null;
   },
   // CommandCode's catalog is public and account-independent, so no per-connection
   // credentials are needed — the connection only has to exist and be active.
