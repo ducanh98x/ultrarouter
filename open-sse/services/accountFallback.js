@@ -75,6 +75,19 @@ export function checkFallbackError(status, errorText, backoffLevel = 0, provider
 }
 
 /**
+ * Gemini Web API pools advertise the union of every account's model list, but a
+ * role id (gemini-everyday-help, …) only exists on accounts whose Google plan
+ * still exposes it. When the whole pool refused the id, the request can still be
+ * served by gemini-auto (always listed) with the same reasoning effort, so the
+ * caller retries once instead of answering 503 until the model lock expires.
+ */
+export function shouldRetryAsGeminiAuto(provider, model, { sawUnsupportedModel = false, lastError = "" } = {}) {
+  if (provider !== "gemini-web-api" && provider !== "gwa") return false;
+  if (model === "gemini-auto") return false;
+  return sawUnsupportedModel || /unsupported gemini model/i.test(String(lastError || ""));
+}
+
+/**
  * Check if account is currently unavailable (cooldown not expired)
  */
 export function isAccountUnavailable(unavailableUntil) {

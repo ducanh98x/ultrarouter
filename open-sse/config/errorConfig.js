@@ -65,6 +65,12 @@ export const ERROR_RULES = [
   // NVIDIA NIM returns 400 with "degraded" when specific model cluster is unhealthy.
   // Lock only the degraded model (modelScoped: true) without locking the API key.
   { provider: "nvidia", text: "degraded", cooldownMs: 15 * 60 * 1000, modelScoped: true },
+  // Gemini Web API: each Google account only lists the models its plan exposes
+  // (e.g. an expired AI Pro account drops every role except gemini-auto). The
+  // account is healthy, this model is missing from it, so lock the model on that
+  // connection and let the pool rotate to an account that serves it instead of
+  // handing the 400 back to the client.
+  { provider: "gemini-web-api", text: "unsupported gemini model", cooldownMs: MAX_RATE_LIMIT_COOLDOWN_MS, modelScoped: true },
   { text: "no credentials",           cooldownMs: COOLDOWN.long },
   { text: "request not allowed",      cooldownMs: COOLDOWN.short },
   { text: "improperly formed request", cooldownMs: COOLDOWN.long },

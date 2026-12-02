@@ -9,6 +9,7 @@ import {
 } from "../services/auth.js";
 import { handleAntigravityQuotaError, clearAntigravityStrikes } from "../services/antigravityQuota.js";
 import { getSettings } from "@/lib/localDb";
+import { shouldRetryAsGeminiAuto } from "open-sse/services/accountFallback.js";
 import { getModelInfo, getComboModels } from "../services/model.js";
 import { handleChatCore } from "open-sse/handlers/chatCore.js";
 import { DEFAULT_HEADROOM_URL } from "@/lib/headroom/detect";
@@ -263,7 +264,11 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Invalid model format");
   }
 
-  const { provider, model } = modelInfo;
+  const { provider, model: requestedModelName } = modelInfo;
+  // Active model for this attempt. Gemini Web API role ids only exist on the
+  // accounts whose plan still exposes them, so the pool may have to retry the
+  // request as gemini-auto (always present) after trying every account.
+  let model = requestedModelName;
 
   // Routing shown in the unified "▶" line (client model → provider/model)
 
@@ -275,12 +280,37 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   let lastError = null;
   let lastStatus = null;
   let lastHeaders = null;
+  // Gemini Web API: an account that lost Google AI Pro only lists gemini-auto,
+  // but the pool still advertises role models from the accounts that have them.
+  // After every account refused the role model, retry once as gemini-auto
+  // instead of answering 503 until the model lock expires.
+  let sawUnsupportedGeminiModel = false;
+  let geminiAutoFallbackTried = false;
 
   while (true) {
     const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { requestedModel: requestedModel || model });
 
     // All accounts unavailable
     if (!credentials || credentials.allRateLimited) {
+      const unsupportedModel =
+        sawUnsupportedGeminiModel ||
+        /unsupported gemini model/i.test(String(credentials?.lastError || lastError || ""));
+      if (
+        !geminiAutoFallbackTried &&
+        shouldRetryAsGeminiAuto(provider, model, {
+          sawUnsupportedModel: unsupportedModel,
+        })
+      ) {
+        geminiAutoFallbackTried = true;
+        log.warn(
+          "FALLBACK",
+          `⇄ ${provider}/${model} not served by any account → retry as ${provider}/gemini-auto`
+        );
+        model = "gemini-auto";
+        excludeConnectionIds.clear();
+        sawUnsupportedGeminiModel = false;
+        continue;
+      }
       if (credentials?.allRateLimited) {
         const errorMsg = lastError || credentials.lastError || "Unavailable";
         const status = HTTP_STATUS.SERVICE_UNAVAILABLE;
@@ -359,6 +389,13 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     });
 
     if (result.success) return result.response;
+
+    // The account's Gemini plan no longer includes this role model. The rule in
+    // errorConfig locks the pair and rotates; remember it so an exhausted pool
+    // can retry as gemini-auto.
+    if (result.status === 400 && /unsupported gemini model/i.test(String(result.error || ""))) {
+      sawUnsupportedGeminiModel = true;
+    }
 
     // Antigravity 409/429: refresh live quota to get exact resetAt before locking
     let quotaResetMs = null;
