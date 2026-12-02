@@ -4,12 +4,29 @@
 // carries the owning connection without a custom header, and so a raw container
 // id cannot reach the loopback container.
 import { describe, expect, it } from "vitest";
+import http from "node:http";
 import adapter, { encodeJobId, decodeJobId } from "open-sse/handlers/videoProviders/gemini-web-api.js";
 import { getVideoAdapter } from "open-sse/handlers/videoProviders/index.js";
 import { PROVIDER_MEDIA } from "open-sse/providers/index.js";
 
 const CONN = "9c4ab149-4d4a-4de1-aef5-dea46ac495bf";
 const creds = { providerSpecificData: { baseUrl: "http://127.0.0.1:41002/openai/v1" } };
+const DATA_URL = "data:image/png;base64,AAA";
+
+function startHealthServer(body) {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    });
+    server.listen(0, "127.0.0.1", () => {
+      resolve({
+        origin: `http://127.0.0.1:${server.address().port}`,
+        close: () => new Promise((done) => server.close(done)),
+      });
+    });
+  });
+}
 
 const createRequest = (overrides = {}) =>
   adapter.buildRequest({
@@ -123,5 +140,59 @@ describe("gemini-web-api video adapter registration", () => {
   it("is registered as a local adapter", () => {
     expect(getVideoAdapter("gemini-web-api")).toBe(adapter);
     expect(adapter.local).toBe(true);
+  });
+});
+
+describe("gemini-web-api video reference images", () => {
+  const validate = (rawBody, credentials = creds) => adapter.validate({ rawBody, credentials });
+
+  it("keeps a valid images array in the forwarded body", async () => {
+    const server = await startHealthServer({ status: "ok", capabilities: { inputImages: true } });
+    try {
+      const connection = { providerSpecificData: { baseUrl: `${server.origin}/openai/v1` } };
+      const rawBody = JSON.stringify({ prompt: "cat", images: [DATA_URL] });
+      await expect(validate(rawBody, connection)).resolves.toBeUndefined();
+      expect(adapter.buildRequest({ rawBody, credentials: connection }).body).toBe(rawBody);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("accepts a single image string", async () => {
+    const server = await startHealthServer({ status: "ok", capabilities: { inputImages: true } });
+    try {
+      const connection = { providerSpecificData: { baseUrl: `${server.origin}/openai/v1` } };
+      await expect(
+        validate(JSON.stringify({ prompt: "cat", image: DATA_URL }), connection)
+      ).resolves.toBeUndefined();
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("rejects a non-data URL", async () => {
+    await expect(
+      validate(JSON.stringify({ prompt: "cat", images: ["https://x/y.png"] }))
+    ).rejects.toThrow("images must be data URLs (base64)");
+  });
+
+  it("rejects reference images on an old container without the capability", async () => {
+    const server = await startHealthServer({ status: "ok", service: "gemini-web-to-api" });
+    try {
+      const connection = { providerSpecificData: { baseUrl: `${server.origin}/openai/v1` } };
+      await expect(
+        validate(JSON.stringify({ prompt: "cat", images: [DATA_URL] }), connection)
+      ).rejects.toThrow("container does not support reference images; rebuild the image from source");
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("does not require the capability when there is no reference image", async () => {
+    await expect(validate(JSON.stringify({ prompt: "cat" }))).resolves.toBeUndefined();
+  });
+
+  it("leaves an unparseable body to the container", async () => {
+    await expect(validate("not json")).resolves.toBeUndefined();
   });
 });

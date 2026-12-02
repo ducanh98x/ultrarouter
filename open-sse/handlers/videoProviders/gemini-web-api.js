@@ -12,8 +12,11 @@
 // the outbound proxy. It needs no auth header; the stored Google cookie never
 // leaves the container.
 import { PROVIDER_MEDIA } from "../../providers/index.js";
+import { checkInputImagesSupport } from "@/lib/geminiWebApi/health.js";
 
 const FALLBACK_BASE = PROVIDER_MEDIA["gemini-web-api"]?.videoConfig?.baseUrl;
+const UNSUPPORTED_IMAGES_MESSAGE =
+  "container does not support reference images; rebuild the image from source";
 
 const PUBLIC_ID_RE = /^gwa_([A-Za-z0-9_-]+)$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -67,11 +70,53 @@ export function buildContentUrl(credentials, upstreamId) {
   return `${resolveVideoBase(credentials)}/${encodeURIComponent(upstreamId)}/content`;
 }
 
+/** Raw JSON body → object, or null when absent/unparseable (container decides). */
+function parseRawBody(rawBody) {
+  if (!rawBody) return null;
+  try {
+    const text =
+      typeof rawBody === "string"
+        ? rawBody
+        : Buffer.isBuffer(rawBody)
+          ? rawBody.toString("utf8")
+          : String(rawBody);
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `images` (array) or a single `image` string. */
+function collectImages(parsed) {
+  const images = [];
+  if (Array.isArray(parsed?.images)) images.push(...parsed.images);
+  if (typeof parsed?.image === "string" && parsed.image) images.push(parsed.image);
+  return images;
+}
+
+function assertDataUrls(images) {
+  for (const image of images) {
+    if (typeof image !== "string" || !image.toLowerCase().startsWith("data:")) {
+      throw new Error("images must be data URLs (base64)");
+    }
+  }
+}
+
 export default {
   local: true,
 
   encodeJobId,
   decodeJobId,
+
+  async validate({ rawBody, credentials } = {}) {
+    const images = collectImages(parseRawBody(rawBody));
+    if (!images.length) return;
+    assertDataUrls(images);
+    if (!(await checkInputImagesSupport(resolveVideoBase(credentials)))) {
+      throw new Error(UNSUPPORTED_IMAGES_MESSAGE);
+    }
+  },
 
   buildRequest({ config, requestId, rawBody, contentType, credentials }) {
     const base = resolveVideoBase(credentials, config?.baseUrl);

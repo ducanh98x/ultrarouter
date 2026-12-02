@@ -38,6 +38,50 @@ export async function checkHealth(baseUrl) {
   return { ok: response.ok, status: response.status };
 }
 
+// Reference-image support is a property of the running container image. Cache it
+// per origin for five minutes so every request sees a rebuilt container quickly
+// without hitting /health on each call, and so the user never has to press Test.
+const INPUT_IMAGES_TTL_MS = 5 * 60_000;
+const inputImagesCache = new Map();
+
+/** Drop the cached capabilities (tests, or after a container restart). */
+export function clearInputImagesCache() {
+  inputImagesCache.clear();
+}
+
+/**
+ * True when the container's /health advertises `capabilities.inputImages`.
+ * Older GHCR images omit `capabilities` entirely, which reads as unsupported.
+ * Uses undici's local fetch by default so a loopback container never goes
+ * through the outbound proxy; `fetchImpl` is injectable for tests.
+ */
+export async function checkInputImagesSupport(baseUrl, { fetchImpl, ttlMs = INPUT_IMAGES_TTL_MS } = {}) {
+  let origin;
+  try {
+    origin = originOf(baseUrl);
+  } catch {
+    return false;
+  }
+
+  const cached = inputImagesCache.get(origin);
+  if (cached && cached.expiresAt > Date.now()) return cached.supported;
+
+  const doFetch = typeof fetchImpl === "function" ? fetchImpl : localFetch;
+  let supported = false;
+  try {
+    const response = await doFetch(`${origin}/health`, { timeoutMs: 5_000 });
+    if (response?.ok) {
+      const data = await readJson(response);
+      supported = data?.capabilities?.inputImages === true;
+    }
+  } catch {
+    supported = false;
+  }
+
+  inputImagesCache.set(origin, { supported, expiresAt: Date.now() + ttlMs });
+  return supported;
+}
+
 export async function fetchModels(baseUrl, { timeoutMs } = {}) {
   const normalized = String(baseUrl).replace(/\/+$/, "");
   const response = await localFetch(`${normalized}/models`, timeoutMs ? { timeoutMs } : {});

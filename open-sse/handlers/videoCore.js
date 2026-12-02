@@ -184,6 +184,16 @@ export async function handleVideoProxyCore({
   }
 
   const adapter = getVideoAdapter(provider);
+  if (adapter?.validate) {
+    try {
+      await adapter.validate({ rawBody, credentials });
+    } catch (error) {
+      return createErrorResult(
+        HTTP_STATUS.BAD_REQUEST,
+        `[${provider}] ${error?.message || "invalid video request body"}`
+      );
+    }
+  }
   const fetchSignal = combineSignals(signal, timeoutMs);
   // Local adapters (loopback containers) bypass the app's global fetch, which
   // can route 127.0.0.1 through the outbound proxy.

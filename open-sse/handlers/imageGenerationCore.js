@@ -104,6 +104,7 @@ export async function handleImageGenerationCore({
   let requestBody;
 
   try {
+    await adapter.validate?.(body, credentials);
     url = adapter.buildUrl(model, credentials, body);
     requestBody = await adapter.buildBody(model, body);
     headers = adapter.buildHeaders(credentials, requestBody, model, body);
