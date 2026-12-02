@@ -50,6 +50,7 @@ Ghi nhớ:
 - [ ] Khai báo `transport` đúng (base URL đầy đủ, format, auth, retry)
 - [ ] Viết executor nếu upstream không theo chuẩn OpenAI
 - [ ] Khai báo `models` seed
+- [ ] Media: `serviceKinds` + `*Config` + adapter (nếu có ảnh/video/tts/stt) + catalog kind
 - [ ] Xác định credential flow (`/api/providers`, OAuth, web login, lifecycle riêng)
 - [ ] Không viết proxy riêng — dùng `proxyPoolId`
 - [ ] Không viết round robin/fallback riêng — trả đúng status
@@ -369,6 +370,57 @@ Model string dùng `alias/model` hoặc `id/model` đều được.
 
 ---
 
+## 8b. Media provider (ảnh / video)
+
+Chỉ khác chat ở adapter + core của modality; auth, proxy, round robin, fallback,
+model lock vẫn dùng lại.
+
+**Checklist:**
+
+1. **Registry — media fields**
+   - `serviceKinds` chứa kind thật sự có: `["llm", "image", "video"]`.
+   - `imageConfig` / `videoConfig`: `{ baseUrl }` trỏ tới endpoint đầy đủ (hoặc base để adapter nối path).
+   - Nếu media dùng chung model id với chat (như `gemini-web-api`): thêm
+     `mediaModelKinds: ["image", "video"]`; `/v1/models/image|video` sẽ phát cùng danh sách,
+     không cần model id riêng.
+   - `PROVIDER_MEDIA` build tự động từ registry — không sửa tay.
+
+2. **Adapter**
+   - Image: `open-sse/handlers/imageProviders/<id>.js`, đăng ký ở `imageProviders/index.js`.
+     Hook: `buildUrl`, `buildHeaders`, `buildBody`, `validate`, `normalize`
+     (`createOpenAIAdapter(id)` cho upstream OpenAI-compatible).
+   - Video: `open-sse/handlers/videoProviders/<id>.js`, đăng ký ở `videoProviders/index.js`.
+     Hook: `buildRequest`, `transformResponse`, `validate`; async job thêm `encodeJobId`/`decodeJobId`.
+     Không có adapter = shape xAI mặc định.
+   - Container local: đặt `local: true` để core gọi `undici.fetch` và bỏ proxy;
+     `noAuth: true` nếu không gửi auth header.
+   - Output phải portable: ảnh `b64_json` nếu URL upstream cần cookie; video trả bytes qua content endpoint.
+   - `validate()` trả 400 cho input không dùng được (remote URL khi chỉ nhận data URL, quá số lượng/kích thước);
+     không im lặng bỏ field.
+
+3. **Core — local fetch / validate / async job**
+   - Dùng `imageGenerationCore.js` / `videoCore.js`; không tự viết HTTP client, timeout,
+     refresh hay `sanitizeSecrets`.
+   - Job async: id public opaque và mang account (`gwa_<base64url({c,j})>`), poll/content decode id;
+     không chấp nhận id thô của upstream.
+   - Không retry POST tạo job (có thể đã tạo job tính quota); chỉ retry sau refresh 401/403 như core.
+   - Map status: 429 job bận/quota, 409 content chưa sẵn sàng, 503 container chết (để fallback),
+     400 request sai (không fallback).
+   - Capability theo build (như `/health` → `capabilities.inputImages`): cache câu trả lời definitive
+     ngắn hạn, không cache lỗi probe; container cũ trả 400 "rebuild image" thay vì bỏ input.
+
+4. **Catalog**
+   - `/v1/models/{image|video|tts|stt}` lấy kind qua `KIND_SLUG_MAP` + `serviceKinds`/`mediaModelKinds`.
+   - Kiểm tra `<alias>/<model>` xuất hiện đúng kind và không lẫn vào LLM khi không khai báo `"llm"`.
+
+5. **Test**
+   - Unit adapter: URL/header/body, validate, map lỗi, encode/decode job id.
+   - Unit core/route: request thành công, fallback khi container chết, container cũ → 400, poll không cần header.
+   - Vendor/container: Go test cho field mới + `go build ./...` nếu sửa vendor.
+   - Manual: 1 text-only + 1 có ảnh tham chiếu thật (so hash/nội dung); video kiểm tra `ffprobe` đọc được MP4.
+
+---
+
 ## 9. UI/UX — dùng lại template
 
 ### Danh sách provider
@@ -512,6 +564,8 @@ Với provider thật, test thêm bằng credential thật; với container/proc
 |---|---|
 | Registry | `open-sse/providers/registry/gemini-web-api.js` |
 | Executor | `open-sse/executors/gemini-web-api.js` |
+| Media adapters | `open-sse/handlers/imageProviders/gemini-web-api.js`, `open-sse/handlers/videoProviders/gemini-web-api.js` |
+| Capability `/health` | `src/lib/geminiWebApi/health.js` |
 | Proxy bypass | `open-sse/utils/proxyFetch.js` (`bypassProxy`) |
 | Docker lifecycle | `src/lib/geminiWebApi/` |
 | API lifecycle | `src/app/api/gemini-web-api/` |
@@ -521,6 +575,9 @@ Với provider thật, test thêm bằng credential thật; với container/proc
 | Fallback | dùng `chat.js` + `markAccountUnavailable` có sẵn |
 
 Nó **không** tự viết proxy, round robin, fallback, cooldown hay cron rotate.
+
+Media dùng chung model id chat qua `mediaModelKinds`; ảnh/video nhận `images` là data URL
+và kiểm tra `capabilities.inputImages` trước khi forward (container cũ → 400 rebuild image).
 
 ---
 

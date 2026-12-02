@@ -309,6 +309,15 @@
                                 },
                                 "status": {
                                     "type": "string"
+                                },
+                                "capabilities": {
+                                    "type": "object",
+                                    "description": "Optional feature flags of this build. `inputImages` is true when the media endpoints accept `images` reference data URLs.",
+                                    "properties": {
+                                        "inputImages": {
+                                            "type": "boolean"
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -390,7 +399,7 @@
         },
         "/openai/v1/videos": {
             "post": {
-                "description": "Starts an asynchronous text-to-video job using Gemini Web's Videos tool (OpenAI Videos API). Accepts JSON or multipart/form-data.",
+                "description": "Starts an asynchronous video job using Gemini Web's Videos tool (OpenAI Videos API). Accepts JSON or multipart/form-data. `images` attaches base64 data URL reference images.",
                 "consumes": [
                     "application/json",
                     "multipart/form-data"
@@ -1472,6 +1481,13 @@
                 "seconds": {
                     "type": "string",
                     "description": "Accepted for SDK compatibility; Gemini decides the length."
+                },
+                "images": {
+                    "type": "array",
+                    "description": "Reference images as base64 data URLs (data:image/png;base64,...). At most 4, at most 10 MiB each after decoding. Remote URLs are rejected.",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },

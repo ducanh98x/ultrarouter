@@ -190,7 +190,7 @@ func (h *OpenAIController) HandleChatCompletions(c fiber.Ctx) error {
 
 // HandleImageGenerations accepts image generation requests in OpenAI format
 // @Summary Image Generations (OpenAI)
-// @Description Generates images from a text prompt.
+// @Description Generates images from a text prompt, optionally using reference images supplied as base64 data URLs in `images`.
 // @Tags OpenAI
 // @Accept json
 // @Produce json
@@ -238,9 +238,9 @@ func videoRequestError(c fiber.Ctx, err error) error {
 	return openAIRequestError(c, err)
 }
 
-// HandleCreateVideo starts a text-to-video job
+// HandleCreateVideo starts a video job
 // @Summary Create video (OpenAI Videos API)
-// @Description Starts an asynchronous text-to-video job using Gemini Web's Videos tool. Accepts JSON or multipart/form-data. Poll the job, then download its content.
+// @Description Starts an asynchronous video job using Gemini Web's Videos tool. JSON and multipart accept `prompt`, `model`, `size`/`aspect_ratio` and optional reference images as base64 data URLs in `images`. Poll the job, then download its content.
 // @Tags OpenAI
 // @Accept json
 // @Accept mpfd
@@ -256,7 +256,7 @@ func (h *OpenAIController) HandleCreateVideo(c fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(utils.ErrorToResponse(fmt.Errorf("invalid request body: %w", err), "invalid_request_error"))
 	}
 	if form, err := c.MultipartForm(); err == nil && len(form.File["input_reference"]) > 0 {
-		return c.Status(fiber.StatusBadRequest).JSON(utils.ErrorToResponse(errors.New("input_reference is not supported; only text-to-video is available"), "invalid_request_error"))
+		return c.Status(fiber.StatusBadRequest).JSON(utils.ErrorToResponse(errors.New("input_reference is not supported; send reference images as data URL values in the images field"), "invalid_request_error"))
 	}
 	video, err := h.service.CreateVideo(req)
 	if err != nil {

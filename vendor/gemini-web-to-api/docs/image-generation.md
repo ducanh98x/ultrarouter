@@ -5,6 +5,7 @@ This fork adds working extraction and authenticated downloading of images genera
 ## Supported workflows
 
 - Text-to-image through the OpenAI-compatible `POST /openai/v1/images/generations` endpoint.
+- Image-to-image through the same endpoint with reference images in `images`.
 - Image input through OpenAI-compatible chat messages.
 - Multiple reference images in a single chat request.
 - Generated-image output as `b64_json`.
@@ -96,6 +97,40 @@ with open("generated.png", "wb") as file:
     file.write(base64.b64decode(response.data[0].b64_json))
 ```
 
+## Reference images (image-to-image)
+
+`POST /openai/v1/images/generations` also accepts `images`: an array of base64
+data URLs used as references. The same references are reused for every output
+when `n > 1`.
+
+Limits:
+
+- At most 4 reference images.
+- Each image must be a `data:image/...;base64,...` URL of at most 10 MiB after
+  base64 decoding.
+- Remote `http(s)` URLs are rejected with HTTP 400; the provider never
+  downloads them.
+- The whole request body is limited to 64 MiB.
+
+```bash
+IMG="data:image/png;base64,$(base64 -w0 product.png)"
+curl http://localhost:4981/openai/v1/images/generations \
+  -H 'Content-Type: application/json' \
+  -d "{
+    \"model\": \"gemini-auto\",
+    \"prompt\": \"Keep the product exactly as in the reference; place it on a clean studio background.\",
+    \"images\": [\"$IMG\"],
+    \"size\": \"1024x1024\",
+    \"n\": 1,
+    \"response_format\": \"b64_json\"
+  }"
+```
+
+Invalid reference images return `400 invalid_request_error`, for example
+`images must be data URLs`, `at most 4 reference images are supported`,
+`reference image 1 must be a base64 image data URL`, or
+`reference image 1 is larger than 10 MiB`.
+
 ## Image input and multiple references
 
 Image input uses the OpenAI multimodal chat format. The current OpenAI-compatible endpoint accepts base64 `data:` URLs. Remote HTTP(S) image URLs are not downloaded by the bridge.
@@ -172,6 +207,7 @@ The implementation has been verified with:
 
 - Selectable web models are discovered per account and can change; image generation also depends on account access and the prompt.
 - `n > 1` may require multiple upstream generations.
+- Reference images on `/images/generations` are base64 data URLs only; remote URLs, multipart uploads and more than 4 images (or images over 10 MiB) are rejected.
 - Some prompts may return text without an image.
 - Generated-image URLs in chat responses are session-bound and may expire.
 - Video generation is documented separately in [video-generation.md](video-generation.md); Web TTS is not supported.

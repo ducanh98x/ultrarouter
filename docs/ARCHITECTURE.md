@@ -1,6 +1,6 @@
 # UltraRouter Architecture
 
-_Last updated: 2026-02-06_
+_Last updated: 2026-12-03_
 
 > Adding a new provider? See [`ADDING_PROVIDER.md`](./ADDING_PROVIDER.md) for the registry,
 > executor, proxy, round-robin, fallback and UI checklist.
@@ -483,6 +483,92 @@ Target formats include:
 - Cursor
 
 Translations are selected dynamically based on source payload shape and provider target format.
+
+## Gemini Web API Media (Image + Video)
+
+`gemini-web-api` (alias `gwa`) serves chat, image and video from one Docker container per Google account. The container is `gemini-web-to-api`, owned by the dashboard lifecycle, and is reached only on loopback through `providerSpecificData.baseUrl` (`http://127.0.0.1:<hostPort>/openai/v1`). Image and video requests use the same model ids as chat (`gemini-auto`, …): the container's media endpoints accept any id from `/openai/v1/models`, and the registry's `mediaModelKinds` publishes those ids under image/video in the catalog.
+
+```mermaid
+flowchart LR
+    C[Client] -->|POST /v1/images/generations| IR[src/sse/handlers/imageGeneration.js]
+    C -->|POST /v1/videos/generations| VR[src/sse/handlers/videoGeneration.js]
+    C -->|GET /v1/videos/id and content| VR
+    IR --> IA[imageProviders/gemini-web-api.js]
+    VR --> VA[videoProviders/gemini-web-api.js]
+    IA -->|undici, proxy bypassed| D[gemini-web-to-api container]
+    VA -->|undici, proxy bypassed| D
+    D -->|Google session cookie| G[Gemini Web]
+```
+
+### Endpoints
+
+| Router endpoint | Container call | Behavior |
+|---|---|---|
+| `POST /v1/images/generations` | `POST {base}/images/generations` | Text-to-image or image-to-image. Reference images are sent as `images`; the adapter always requests `response_format: "b64_json"` because Google-hosted URLs are session-bound. |
+| `POST /v1/videos/generations` | `POST {base}/videos` | Starts an async job. Optional `images` reference data URLs. The response id is replaced with an opaque `gwa_…` id. `edits`/`extensions` map to the same container endpoint. |
+| `GET /v1/videos/{id}` | `GET {base}/videos/{upstreamId}` | Polls status. The public id carries the account, so no header is needed. |
+| `GET /v1/videos/{id}/content` | `GET {base}/videos/{upstreamId}/content` | Streams the MP4. The container returns 409 until the job completes. |
+
+The adapters live in `open-sse/handlers/imageProviders/gemini-web-api.js` and `open-sse/handlers/videoProviders/gemini-web-api.js`; `imageGenerationCore.js`/`videoCore.js` perform the HTTP call. Image bodies accept `images` (array or single string) plus a single `image` string; video bodies are forwarded byte-identical unless a single `image`/string `images` needs promoting to the container's `images` array.
+
+### Public video job ids
+
+`gwa_<base64url(JSON)>` where the JSON is `{ "c": connectionId, "j": upstreamId }`. Decoding requires the exact canonical form (regex + re-encode check) and a UUID connection id plus a bare upstream id, so a raw container id or a tampered id can never reach the loopback container. Create and poll both return the id; the response also sets `x-ur-connection-id` for clients that prefer the header contract. Jobs are account-bound: polling does not rotate accounts, and `GET /content` fetches directly from the connection encoded in the id.
+
+### Local calls and credentials
+
+Both media adapters set `local: true`; the cores use `undici.fetch` instead of the app's global fetch so `HTTP(S)_PROXY` never intercepts loopback traffic. The container needs no auth header (`noAuth` for images), and the Google cookie stays inside the container. Video error text passes through `sanitizeSecrets` before it reaches the client or logs; the image core forwards the container's error message.
+
+### Rotation, fallback and model lock
+
+Image and video creation use the same `getProviderCredentials` → adapter → `markAccountUnavailable` loop as the other modalities.
+
+- Image rotates on any fallback-eligible status.
+- Video creation rotates only on 401/403/429: a 5xx or timeout may already have created a billable upstream job, so it is returned instead of re-sent.
+- A poll or content request is pinned to the job's account; a dead container yields 502/503 rather than switching accounts.
+- `markAccountUnavailable` writes `modelLock_<model>` on the connection and logs `AUTH <connection> locked modelLock_<model> for <n>s [<status>]`. A model missing on one account locks only that model and the next request falls through to another account, unchanged from chat.
+
+### Reference-image capability
+
+`GET {origin}/health` on a patched container returns:
+
+```json
+{ "status": "ok", "service": "gemini-web-to-api", "capabilities": { "inputImages": true } }
+```
+
+`checkInputImagesSupport()` in `src/lib/geminiWebApi/health.js` probes it with undici, only when a request actually carries reference images. A definitive 200 JSON answer is cached for 5 minutes per origin (in memory, both supported and unsupported). A network error, timeout, non-200 or unparseable body returns 503 `container health check failed; retry` and is not cached; concurrent probes for one origin share a single request. An older GHCR image answers 200 without `capabilities`, which reads as unsupported, and the request fails with 400 `container does not support reference images; rebuild the image from source` instead of silently dropping the images.
+
+Reference images are validated before the probe:
+
+- Only base64 `data:image/...` URLs; remote `http(s)` URLs are rejected with 400.
+- At most 4 images, each ≤10 MiB decoded.
+- `n > 1` reuses the same reference images for every output.
+
+### Limits and known behavior
+
+- One video job per container/account at a time; a second create returns 429. The job store is in memory, finished jobs and their MP4 are kept about one hour (max 20), and everything is lost on container restart.
+- Video is about 10 seconds at 1280x720 or 720x1280 with audio, as Gemini decides. The first reference image is used as the starting frame.
+- Image and video consume Google account quota like a chat request.
+- Request body limit is 64 MiB (four 10 MiB images after base64 expansion).
+- If Gemini Web ignores a video reference image, the job fails with `upstream_error` (`Gemini did not use the reference image`) instead of returning a text-only video. This is the only safe signal: the router cannot tell from a success response that the image was unused.
+- Some image prompts return text without an image; the container then returns 500 `provider returned no generated images` rather than an empty `data` array.
+
+### Debugging
+
+- `GET {origin}/health` shows `capabilities.inputImages`; `GET {origin}/docs` serves the container's OpenAPI page, and `GET {origin}/openai/v1/models` proves the cookie still works.
+- Dashboard/API: instance details show the container image tag (`providerSpecificData.image`); a built tag is prefilled in the edit form after a build and applied by Save (which recreates the container).
+- Logs: `VIDEO … accepted (connection …)`, `TOKEN … refreshed for video …`, `AUTH … locked modelLock_…`; image requests log `IMAGE …` at debug level and have no success line of their own. `log.txt` and the console share these lines.
+- Common failures:
+
+| Symptom | Cause / fix |
+|---|---|
+| 400 `images must be data URLs (base64)` | A reference image is an `http(s)` URL or not a data URL. Send base64 data URLs. |
+| 400 `container does not support reference images; rebuild the image from source` | The instance runs an unpatched image. Build/pull a patched tag and recreate the instance. |
+| 503 `container health check failed; retry` | Loopback container down or still starting. Retry after `/health` is up; the failure is not cached. |
+| 429 on video create | Another video job is running on that account. Wait for it to finish; use another account for parallel work. |
+| 409 on `GET /content` | The job is still `in_progress`. Poll `GET /v1/videos/{id}` until `completed`. |
+| 502/503 on all media requests | Container died or the port changed. Check `docker ps`, then recreate the instance. |
+| All requests 400/503 while logs show `AUTH … locked modelLock_…` | The account does not list that model or its quota is exhausted. Pick a model from `/v1/models`, wait for the lock, or add another account. |
 
 ## Failure Modes and Resilience
 

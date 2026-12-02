@@ -11,7 +11,9 @@ SDK-compatible APIs:
 
 Both share one job queue. It needs a Gemini account with video access and
 remaining daily video quota; each video consumes one unit. The Claude API has
-no video generation, so there is no Claude endpoint.
+no video generation, so there is no Claude endpoint. The OpenAI Videos API also
+accepts reference images as base64 data URLs (`images`); the Gemini Veo API
+still rejects image inputs.
 
 ## OpenAI SDK
 
@@ -29,7 +31,7 @@ name from `/openai/v1/models` also works.
 
 | Method & path                          | Notes                                                                  |
 | -------------------------------------- | ---------------------------------------------------------------------- |
-| `POST /openai/v1/videos`               | JSON or multipart. `prompt` (required, ≤ 8000 bytes), `model`, `size` (`1280x720` / `720x1280`) or `aspect_ratio` (`16:9` / `9:16`). `seconds` is accepted and ignored. |
+| `POST /openai/v1/videos`               | JSON or multipart. `prompt` (required, ≤ 8000 bytes), `model`, `size` (`1280x720` / `720x1280`) or `aspect_ratio` (`16:9` / `9:16`). `seconds` is accepted and ignored. `images` attaches reference images (base64 data URLs; see below). |
 | `GET /openai/v1/videos/{id}`           | Job status. `progress` is an estimate while `in_progress`.             |
 | `GET /openai/v1/videos/{id}/content`   | The MP4. `409` until completed. Only `variant=video` exists.            |
 | `GET /openai/v1/videos`                | Retained jobs, newest first.                                            |
@@ -43,6 +45,37 @@ curl -X POST http://localhost:4981/openai/v1/videos -H "Content-Type: applicatio
 curl http://localhost:4981/openai/v1/videos/VIDEO_ID            # poll every ~10 s
 curl -o cat.mp4 http://localhost:4981/openai/v1/videos/VIDEO_ID/content
 ```
+
+## Reference images (image-to-video)
+
+`POST /openai/v1/videos` accepts `images`: base64 data URLs attached to the
+prompt as reference images. Gemini Web uses the first image as the video's
+starting frame. JSON sends an `images` array; multipart sends repeated `images`
+values (not file uploads). `input_reference` uploads are rejected.
+
+Limits:
+
+- At most 4 reference images.
+- Each image must be a `data:image/...;base64,...` URL of at most 10 MiB after
+  base64 decoding.
+- Remote `http(s)` URLs are rejected with HTTP 400; the provider never
+  downloads them.
+- The whole request body is limited to 64 MiB.
+
+```bash
+IMG="data:image/png;base64,$(base64 -w0 product.png)"
+curl -X POST http://localhost:4981/openai/v1/videos \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"prompt\": \"Slow cinematic push-in on the product; keep it exactly as in the reference.\",
+    \"aspect_ratio\": \"16:9\",
+    \"images\": [\"$IMG\"]
+  }"
+```
+
+If Gemini Web ignores the uploaded image and answers without a video, the job
+fails with `upstream_error` (`Gemini did not use the reference image`) instead
+of returning a video that does not contain the reference.
 
 A video object looks like:
 
@@ -96,8 +129,8 @@ video.save("cat.mp4")
 
 ## Errors
 
-Request errors: `400` invalid request or unknown model, `429` while another
-video job is running, `404` unknown or expired job.
+Request errors: `400` invalid request, invalid reference images or unknown
+model, `429` while another video job is running, `404` unknown or expired job.
 
 A failed job carries a code (OpenAI `error.code`; Gemini `error.status`):
 
@@ -114,8 +147,9 @@ A failed job carries a code (OpenAI `error.code`; Gemini `error.status`):
 
 1. One `StreamGenerate` request with the Videos tool enabled: `inner[49] = 11`,
    `inner[55] = [[16]]` (landscape) or `[[17]]` (portrait), and the aspect ratio in
-   `inner[0][9][6] = [[null,null,null,1|2]]`. The request is never retried, so one
-   job uses at most one quota unit. Video conversations are always saved
+   `inner[0][9][6] = [[null,null,null,1|2]]`. Reference images are uploaded first
+   and attached as input files to the same request. The request is never retried,
+   so one job uses at most one quota unit. Video conversations are always saved
    (ignoring `GEMINI_TEMPORARY`) because the result is read back from history.
 2. Gemini answers quickly with text only; the video renders in the background
    (about 1–2 minutes). The bridge polls the conversation with the `hNvQHb`
@@ -130,5 +164,7 @@ A failed job carries a code (OpenAI `error.code`; Gemini `error.status`):
 - One video job at a time per server; jobs live in memory and are lost on restart.
 - Finished jobs and their MP4 are kept for one hour (at most 20 jobs).
 - Video is 1280x720 or 720x1280, about 10 seconds, with audio, as decided by Gemini.
-- Text-to-video only: no image/video input, duration, resolution or multiple-video controls.
+- Image input exists only on the OpenAI Videos API (`images`, up to 4 base64 data
+  URLs of 10 MiB each). The Gemini Veo API still rejects image/video inputs;
+  duration, resolution and multiple-video controls are ignored on both.
 - The API has no authentication of its own; keep the server on localhost or put it behind your own auth.
