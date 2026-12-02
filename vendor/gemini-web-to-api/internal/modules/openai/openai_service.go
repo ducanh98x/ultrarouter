@@ -31,6 +31,18 @@ const maxToolBridgeAttempts = 3
 // of a call with missing arguments.
 var ErrInvalidToolCall = errors.New("gemini did not return a valid tool call")
 
+// Reference images accepted by image generation.
+const (
+	maxReferenceImages     = 4
+	maxReferenceImageBytes = 10 << 20
+)
+
+// imageInputError reports a bad field in an image generation request; the
+// controller maps it to HTTP 400.
+type imageInputError struct{ msg string }
+
+func (e *imageInputError) Error() string { return e.msg }
+
 type OpenAIService struct {
 	client *providers.Client
 	log    *zap.Logger
@@ -239,6 +251,11 @@ func (s *OpenAIService) CreateImageGeneration(ctx context.Context, req dto.Image
 		return nil, fmt.Errorf("n must be between 1 and 10")
 	}
 
+	referenceFiles, err := referenceImageFiles(req.Images)
+	if err != nil {
+		return nil, err
+	}
+
 	imagePrompt := buildImageGenerationPrompt(prompt, req.Size)
 	wantB64 := strings.EqualFold(req.ResponseFormat, "b64_json")
 	opts := []providers.GenerateOption{}
@@ -248,10 +265,13 @@ func (s *OpenAIService) CreateImageGeneration(ctx context.Context, req dto.Image
 	if wantB64 {
 		opts = append(opts, providers.WithGeneratedImageDownload(true))
 	}
+	if len(referenceFiles) > 0 {
+		opts = append(opts, providers.WithInputFiles(referenceFiles))
+	}
 
 	data := make([]dto.ImageGenerationData, 0, n)
 	for len(data) < n {
-		response, err := s.client.GenerateContent(ctx, imagePrompt, opts...)
+		response, err := s.generate(ctx, imagePrompt, opts...)
 		if err != nil {
 			return nil, err
 		}
@@ -298,6 +318,50 @@ func buildImageGenerationPrompt(prompt, size string) string {
 		b.WriteString(strings.TrimSpace(size))
 	}
 	return b.String()
+}
+
+// referenceImageFiles converts image generation `images` data URLs into upload
+// inputs. Only base64 image data URLs are accepted: a remote URL is an error
+// rather than being silently ignored, so the client knows the image was not
+// used. The same files are reused for every generation in a request.
+func referenceImageFiles(images []string) ([]providers.InputFile, error) {
+	if len(images) == 0 {
+		return nil, nil
+	}
+	if len(images) > maxReferenceImages {
+		return nil, &imageInputError{msg: fmt.Sprintf("at most %d reference images are supported", maxReferenceImages)}
+	}
+
+	files := make([]providers.InputFile, 0, len(images))
+	for i, value := range images {
+		value = strings.TrimSpace(value)
+		if !strings.HasPrefix(value, "data:") {
+			return nil, &imageInputError{msg: "images must be data URLs"}
+		}
+		attachment, ok := dto.AttachmentFromDataURL(value, i+1)
+		if !ok {
+			return nil, &imageInputError{msg: fmt.Sprintf("reference image %d must be a base64 image data URL", i+1)}
+		}
+		if !strings.HasPrefix(strings.ToLower(attachment.MimeType), "image/") {
+			return nil, &imageInputError{msg: fmt.Sprintf("reference image %d must have an image/* media type", i+1)}
+		}
+		data, err := providers.DecodeBase64Data(attachment.Data)
+		if err != nil {
+			return nil, &imageInputError{msg: fmt.Sprintf("reference image %d is not valid base64", i+1)}
+		}
+		if len(data) == 0 {
+			return nil, &imageInputError{msg: fmt.Sprintf("reference image %d is empty", i+1)}
+		}
+		if len(data) > maxReferenceImageBytes {
+			return nil, &imageInputError{msg: fmt.Sprintf("reference image %d is larger than 10 MiB", i+1)}
+		}
+		files = append(files, providers.InputFile{
+			Name:     fmt.Sprintf("reference_%d%s", i+1, models.ExtensionForMimeType(attachment.MimeType)),
+			MimeType: attachment.MimeType,
+			Data:     data,
+		})
+	}
+	return files, nil
 }
 
 // openAIVideoIDPrefix matches OpenAI video IDs; the job store uses bare IDs.

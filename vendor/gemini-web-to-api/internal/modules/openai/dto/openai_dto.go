@@ -112,7 +112,7 @@ func (m *ChatCompletionMessage) UnmarshalJSON(data []byte) error {
 			if p.ImageURL == nil {
 				continue
 			}
-			if attachment, ok := attachmentFromDataURL(p.ImageURL.URL, len(attachments)+1); ok {
+			if attachment, ok := AttachmentFromDataURL(p.ImageURL.URL, len(attachments)+1); ok {
 				attachments = append(attachments, attachment)
 			}
 		}
@@ -130,7 +130,10 @@ func (m ChatCompletionMessage) ToModelMessage() models.Message {
 	}
 }
 
-func attachmentFromDataURL(value string, index int) (models.Attachment, bool) {
+// AttachmentFromDataURL decodes a base64 data URL into an API attachment. The
+// index numbers the generated attachment name. ok is false for a value that is
+// not a base64 data URL.
+func AttachmentFromDataURL(value string, index int) (models.Attachment, bool) {
 	value = strings.TrimSpace(value)
 	if !strings.HasPrefix(value, "data:") {
 		return models.Attachment{}, false
@@ -388,6 +391,9 @@ type ImageGenerationRequest struct {
 	N              int    `json:"n,omitempty"`
 	Size           string `json:"size,omitempty"`
 	ResponseFormat string `json:"response_format,omitempty"`
+	// Images holds reference images as base64 data URLs (data:image/png;base64,...).
+	// Remote URLs are rejected; they are never fetched by the provider.
+	Images []string `json:"images,omitempty"`
 }
 
 // ImageGenerationResponse represents an OpenAI-compatible image generation response.

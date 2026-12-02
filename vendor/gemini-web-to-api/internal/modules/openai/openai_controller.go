@@ -210,7 +210,8 @@ func (h *OpenAIController) HandleImageGenerations(c fiber.Ctx) error {
 
 	response, err := h.service.CreateImageGeneration(ctx, req)
 	if err != nil {
-		if err.Error() == "prompt is required" || err.Error() == "n must be between 1 and 10" {
+		var inputErr *imageInputError
+		if errors.As(err, &inputErr) || err.Error() == "prompt is required" || err.Error() == "n must be between 1 and 10" {
 			return c.Status(fiber.StatusBadRequest).JSON(utils.ErrorToResponse(err, "invalid_request_error"))
 		}
 		h.logRequestError("CreateImageGeneration failed", err, req.Model)
