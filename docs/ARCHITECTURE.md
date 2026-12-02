@@ -509,7 +509,7 @@ flowchart LR
 | `GET /v1/videos/{id}` | `GET {base}/videos/{upstreamId}` | Polls status. The public id carries the account, so no header is needed. |
 | `GET /v1/videos/{id}/content` | `GET {base}/videos/{upstreamId}/content` | Streams the MP4. The container returns 409 until the job completes. |
 
-The adapters live in `open-sse/handlers/imageProviders/gemini-web-api.js` and `open-sse/handlers/videoProviders/gemini-web-api.js`; `imageGenerationCore.js`/`videoCore.js` perform the HTTP call. Image bodies accept `images` (array or single string) plus a single `image` string; video bodies are forwarded byte-identical unless a single `image`/string `images` needs promoting to the container's `images` array.
+The adapters live in `open-sse/handlers/imageProviders/gemini-web-api.js` and `open-sse/handlers/videoProviders/gemini-web-api.js`; `imageGenerationCore.js`/`videoCore.js` perform the HTTP call. Image bodies accept `images` (array or single string) plus a single `image` string; JSON video bodies are forwarded byte-identical unless a single `image`/string `images` needs promoting to the container's `images` array. OpenAI SDK multipart creates are parsed only to read `model` and the form fields: for `gemini-web-api` they are rebuilt as JSON with file parts converted to `data:` URLs, while every other provider still receives the original bytes untouched.
 
 ### Public video job ids
 
@@ -517,15 +517,16 @@ The adapters live in `open-sse/handlers/imageProviders/gemini-web-api.js` and `o
 
 ### Local calls and credentials
 
-Both media adapters set `local: true`; the cores use `undici.fetch` instead of the app's global fetch so `HTTP(S)_PROXY` never intercepts loopback traffic. The container needs no auth header (`noAuth` for images), and the Google cookie stays inside the container. Video error text passes through `sanitizeSecrets` before it reaches the client or logs; the image core forwards the container's error message.
+Both media adapters set `local: true`; the cores use `undici.fetch` instead of the app's global fetch so `HTTP(S)_PROXY` never intercepts loopback traffic. The container needs no auth header (`noAuth` for images), and the Google cookie stays inside the container. Image and video error text both pass through `sanitizeSecrets` before it reaches the client or logs.
 
 ### Rotation, fallback and model lock
 
 Image and video creation use the same `getProviderCredentials` → adapter → `markAccountUnavailable` loop as the other modalities.
 
 - Image rotates on any fallback-eligible status.
-- Video creation rotates only on 401/403/429: a 5xx or timeout may already have created a billable upstream job, so it is returned instead of re-sent.
-- A poll or content request is pinned to the job's account; a dead container yields 502/503 rather than switching accounts.
+- Video creation rotates on 401/403/429, on a pre-job 400 `unsupported Gemini model`, and on 503 (container unreachable/session not ready). Any other 5xx or timeout may already have created a billable upstream job, so it is returned instead of re-sent.
+- A 429 `another video job is running` is request-scoped: it is returned to the caller without locking the model or rotating accounts.
+- A poll or content request is pinned to the job's account; a dead container yields 502/503 rather than switching accounts. A poll 404/410 (expired/unknown in-memory job) is returned without locking the connection, so chat/image rotation is unaffected.
 - `markAccountUnavailable` writes `modelLock_<model>` on the connection and logs `AUTH <connection> locked modelLock_<model> for <n>s [<status>]`. A model missing on one account locks only that model and the next request falls through to another account, unchanged from chat.
 
 ### Reference-image capability
@@ -540,14 +541,13 @@ Image and video creation use the same `getProviderCredentials` → adapter → `
 
 Reference images are validated before the probe:
 
-- Only base64 `data:image/...` URLs; remote `http(s)` URLs are rejected with 400.
-- At most 4 images, each ≤10 MiB decoded.
+- The router only pre-checks that each value is a `data:` URL; remote `http(s)` URLs are rejected with 400. The container enforces `image/*`, at most 4 images, and ≤10 MiB decoded per image.
 - `n > 1` reuses the same reference images for every output.
 
 ### Limits and known behavior
 
 - One video job per container/account at a time; a second create returns 429. The job store is in memory, finished jobs and their MP4 are kept about one hour (max 20), and everything is lost on container restart.
-- Video is about 10 seconds at 1280x720 or 720x1280 with audio, as Gemini decides. The first reference image is used as the starting frame.
+- Video is about 10 seconds at 1280x720 or 720x1280 with audio, as Gemini decides. The first reference image being used as the starting frame is expected upstream behavior — verify it in E2E (the container cannot guarantee it).
 - Image and video consume Google account quota like a chat request.
 - Request body limit is 64 MiB (four 10 MiB images after base64 expansion).
 - If Gemini Web ignores a video reference image, the job fails with `upstream_error` (`Gemini did not use the reference image`) instead of returning a text-only video. This is the only safe signal: the router cannot tell from a success response that the image was unused.

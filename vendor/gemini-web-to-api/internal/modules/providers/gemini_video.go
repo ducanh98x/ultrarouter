@@ -307,7 +307,6 @@ func classifyVideoReply(text string) *VideoError {
 // buildVideoGenerateOptions assembles a video request. Reference images are
 // only attached when present, so text-to-video requests are unchanged.
 func buildVideoGenerateOptions(prompt, model string, aspect VideoAspectRatio, files []InputFile) []GenerateOption {
-	_ = prompt // the prompt is the GenerateContent argument, not an option
 	options := []GenerateOption{WithModel(model), WithVideoGeneration(aspect)}
 	if len(files) > 0 {
 		options = append(options, WithInputFiles(files))

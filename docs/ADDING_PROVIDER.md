@@ -404,7 +404,7 @@ model lock vẫn dùng lại.
    - Job async: id public opaque và mang account (`gwa_<base64url({c,j})>`), poll/content decode id;
      không chấp nhận id thô của upstream.
    - Không retry POST tạo job (có thể đã tạo job tính quota); chỉ retry sau refresh 401/403 như core.
-   - Map status: 429 job bận/quota, 409 content chưa sẵn sàng, 503 container chết (để fallback),
+   - Map status: 429 job bận/quota, 409 content chưa sẵn sàng, 502/503 container chết (để fallback),
      400 request sai (không fallback).
    - Capability theo build (như `/health` → `capabilities.inputImages`): cache câu trả lời definitive
      ngắn hạn, không cache lỗi probe; container cũ trả 400 "rebuild image" thay vì bỏ input.
