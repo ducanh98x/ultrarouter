@@ -890,6 +890,27 @@ export function getCapabilitiesForModel(provider, model) {
   // Canonical exact lookup strips vendor prefix: "anthropic/claude-opus-4.7" -> "claude-opus-4.7".
   const baseModel = model.includes("/") ? model.split("/").pop() : model;
 
+  // Gemini Web containers expose whichever roles the signed-in account's Gemini
+  // picker lists (gemini-auto, gemini-everyday-help, ...), so a per-id table
+  // cannot cover them. The container accepts OpenAI `reasoning_effort`
+  // low|medium|high for every listed model (it clamps none/minimal→low and
+  // xhigh→high), and the model itself stays chosen by its own id.
+  if (provider === "gemini-web-api" || provider === "gwa") {
+    const providerCaps = PROVIDER_CAPABILITIES[provider];
+    if (providerCaps?.[model]) return { ...DEFAULT_CAPABILITIES, ...providerCaps[model] };
+    if (providerCaps?.[baseModel]) return { ...DEFAULT_CAPABILITIES, ...providerCaps[baseModel] };
+    return {
+      ...DEFAULT_CAPABILITIES,
+      vision: true,
+      search: true,
+      reasoning: true,
+      thinkingFormat: "openai",
+      thinkingCanDisable: false,
+      contextWindow: 1048576,
+      maxOutput: 64000,
+    };
+  }
+
   // CommandCode wire is /alpha/generate for every model. Family patterns
   // (deepseek-v4 → thinkingFormat:deepseek, vision:false) must not win here.
   if (provider === "commandcode" || provider === "cmc") {

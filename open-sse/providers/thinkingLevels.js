@@ -45,6 +45,11 @@ const PATTERN_THINKING = [
   // Gemini 4 Neon & Hydrogen support xhigh in addition to low/medium/high (no minimal/none).
   { pattern: "*gemini-4-neon*", levels: ["low", "medium", "high", "xhigh"] },
   { pattern: "*gemini-4-hydrogen*", levels: ["low", "medium", "high", "xhigh"] },
+  // Gemini Web containers accept OpenAI reasoning_effort low|medium|high for
+  // every model the account's picker lists (the container clamps the rest);
+  // patterns above describe Google API ids, not these container role ids.
+  { provider: "gemini-web-api", pattern: "*", levels: ["low", "medium", "high"] },
+  { provider: "gwa", pattern: "*", levels: ["low", "medium", "high"] },
   // Gemini 4 (Argon, Carbon) rejects "minimal" with 400 — LOW is the floor; cannot disable thinking.
   { pattern: "*gemini-4*", levels: ["low", "medium", "high"] },
   // Antigravity Claude 5.5 supports low, medium, high, max (no xhigh, no none).
