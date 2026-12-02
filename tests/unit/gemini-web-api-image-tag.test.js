@@ -126,4 +126,20 @@ describe("gemini-web-api instance image tag", () => {
     expect(docker.removeContainer).not.toHaveBeenCalled();
     expect(docker.runContainer).not.toHaveBeenCalled();
   });
+
+  it("does not recreate when the image is empty", async () => {
+    await updateInstance(connection.id, { image: "" });
+
+    expect(docker.removeContainer).not.toHaveBeenCalled();
+    expect(docker.runContainer).not.toHaveBeenCalled();
+    expect(connection.providerSpecificData.image).toBe(DEFAULT_IMAGE);
+  });
+
+  it("does not recreate when the image is only whitespace", async () => {
+    await updateInstance(connection.id, { image: "   " });
+
+    expect(docker.removeContainer).not.toHaveBeenCalled();
+    expect(docker.runContainer).not.toHaveBeenCalled();
+    expect(connection.providerSpecificData.image).toBe(DEFAULT_IMAGE);
+  });
 });

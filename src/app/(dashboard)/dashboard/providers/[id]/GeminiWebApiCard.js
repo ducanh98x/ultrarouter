@@ -52,7 +52,7 @@ function StatusDot({ instance }) {
   return <span className={`inline-block size-2 rounded-full ${STATE_TONE[state] || "bg-text-muted"}`} />;
 }
 
-function InstanceForm({ mode, initial, proxyPools, imageDefault, builtImage, busy, onCancel, onSubmit }) {
+function InstanceForm({ mode, initial, proxyPools, imageDefault, prefillImage, busy, onCancel, onSubmit }) {
   const [form, setForm] = useState(() => ({
     name: initial?.name || "",
     cookie: "",
@@ -61,7 +61,7 @@ function InstanceForm({ mode, initial, proxyPools, imageDefault, builtImage, bus
     cpus: initial?.cpus ?? 1,
     memoryMB: initial?.memoryMB ?? 512,
     refreshInterval: initial?.refreshInterval ?? 1440,
-    image: initial?.image || imageDefault || "",
+    image: prefillImage || initial?.image || imageDefault || "",
   }));
   const [error, setError] = useState("");
 
@@ -222,21 +222,6 @@ function InstanceForm({ mode, initial, proxyPools, imageDefault, builtImage, bus
         hint={translate("Pulled only when missing; use the card button to update.")}
       />
 
-      {builtImage && builtImage !== form.image && (
-        <div className="flex flex-wrap items-center gap-2 rounded-[10px] border border-border-subtle bg-bg px-3 py-2 text-xs">
-          <span className="text-text-muted">{translate("Built image")}:</span>
-          <code className="break-all rounded bg-surface-2 px-1 text-text-main">{builtImage}</code>
-          <Button
-            size="xs"
-            variant="secondary"
-            onClick={() => set("image", builtImage)}
-            disabled={busy}
-          >
-            {translate("Apply built image")}
-          </Button>
-        </div>
-      )}
-
       {error && <p className="text-xs text-red-500 break-words">{error}</p>}
 
       <div className="flex justify-end gap-2 pt-2">
@@ -273,6 +258,10 @@ export default function GeminiWebApiCard({
   const [testResults, setTestResults] = useState({});
   const [confirmState, setConfirmState] = useState(null);
   const [builtTag, setBuiltTag] = useState("");
+  // Tag produced by the last build. Used once to prefill the next edit form,
+  // then cleared so a later unrelated edit does not silently pin the image.
+  const [pendingImageTag, setPendingImageTag] = useState("");
+  const [editPrefill, setEditPrefill] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -375,6 +364,7 @@ export default function GeminiWebApiCard({
         });
         if (!result.ok) throw new Error(result.output || translate("Image build failed."));
         setBuiltTag(result.tag || "");
+        setPendingImageTag(result.tag || "");
       },
       translate("Image built from vendored source.")
     );
@@ -407,6 +397,14 @@ export default function GeminiWebApiCard({
     } finally {
       setBusy("");
     }
+  };
+
+  // Prefill the edit form with the freshly built tag, exactly once. The tag is
+  // consumed when the modal opens; saving is still a separate explicit action.
+  const openEdit = (instance) => {
+    setEditPrefill(pendingImageTag);
+    setPendingImageTag("");
+    setEditTarget(instance);
   };
 
   const handleToggle = (instance, next) =>
@@ -574,7 +572,7 @@ export default function GeminiWebApiCard({
         {builtTag && (
           <p className="text-text-muted break-all">
             {translate("Built image")}: <code className="rounded bg-surface-2 px-1">{builtTag}</code>{" "}
-            {translate("open Edit on an instance and apply it to switch that instance")}
+            {translate("Open Edit on an instance: the built tag is prefilled, then Save to recreate.")}
           </p>
         )}
       </div>
@@ -656,7 +654,7 @@ export default function GeminiWebApiCard({
                     </Button>
                     <Button size="xs" variant="ghost" icon="restart_alt" onClick={() => handleRestart(instance)} disabled={!!busy} title={translate("Restart")} />
                     <Button size="xs" variant="ghost" icon="description" onClick={() => openLogs(instance)} disabled={!!busy} title={translate("Logs")} />
-                    <Button size="xs" variant="ghost" icon="edit" onClick={() => setEditTarget(instance)} disabled={!!busy} title={translate("Edit")} />
+                    <Button size="xs" variant="ghost" icon="edit" onClick={() => openEdit(instance)} disabled={!!busy} title={translate("Edit")} />
                     <Button size="xs" variant="ghost" icon="delete" onClick={() => handleDelete(instance)} disabled={!!busy} title={translate("Delete")} />
                   </div>
                 </div>
@@ -700,7 +698,6 @@ export default function GeminiWebApiCard({
           mode="create"
           proxyPools={proxyPools}
           imageDefault={imageDefault}
-          builtImage={builtTag}
           busy={busy === "create"}
           onCancel={() => setShowAdd(false)}
           onSubmit={handleCreate}
@@ -720,7 +717,7 @@ export default function GeminiWebApiCard({
             initial={editTarget}
             proxyPools={proxyPools}
             imageDefault={imageDefault}
-            builtImage={builtTag}
+            prefillImage={editPrefill}
             busy={busy === "edit"}
             onCancel={() => setEditTarget(null)}
             onSubmit={(payload) => handleEdit(editTarget.id, payload)}

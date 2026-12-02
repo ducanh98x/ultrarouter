@@ -249,7 +249,7 @@
   "Image pull failed.": "Pull image thất bại.",
   "Image built from vendored source.": "Đã build image từ source vendor.",
   "Built image": "Image đã build",
-  "use it as the Docker image when creating an instance": "dùng làm Docker image khi tạo instance",
+  "Open Edit on an instance: the built tag is prefilled, then Save to recreate.": "Mở Edit ở instance: tag đã build sẽ được điền sẵn, sau đó bấm Lưu để recreate.",
   "Image build failed.": "Build image thất bại.",
   "Instance created.": "Đã tạo instance.",
   "Instance updated.": "Đã cập nhật instance.",
