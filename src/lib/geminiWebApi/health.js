@@ -1,4 +1,5 @@
 import { fetch as undiciFetch } from "undici";
+import https from "node:https";
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const CHAT_TIMEOUT_MS = 120_000;
@@ -91,6 +92,52 @@ export function mapStatus(status) {
 }
 
 /**
+ * Gemini answers the app page with dozens of oversized Set-Cookie headers.
+ * Node's fetch (undici) aborts on them with a HeadersOverflowError, so the
+ * probe uses node:https with a raised header limit and reads only what it
+ * needs: the redirect target and whether the page carries `SNlM0e`.
+ */
+function fetchGeminiPage(url, cookie) {
+  return new Promise((resolve) => {
+    const request = https.request(
+      url,
+      {
+        method: "GET",
+        timeout: SESSION_CHECK_TIMEOUT_MS,
+        maxHeaderSize: 256 * 1024,
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          "Accept-Language": "en-US,en;q=0.9",
+          "X-Same-Domain": "1",
+          Cookie: cookie,
+        },
+      },
+      (response) => {
+        const status = response.statusCode || 0;
+        const location = String(response.headers?.location || "");
+        if (status >= 300 && status < 400) {
+          response.resume();
+          resolve({ status, location, body: "" });
+          return;
+        }
+        let body = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk) => {
+          // The session token sits in the page head; stop growing the buffer.
+          if (body.length < 400_000) body += chunk;
+        });
+        response.on("end", () => resolve({ status, location, body }));
+      }
+    );
+    request.on("timeout", () => request.destroy(new Error("timeout")));
+    request.on("error", (error) => resolve({ error: error?.message || "request_failed" }));
+    request.end();
+  });
+}
+
+/**
  * Ask Google directly whether the pasted cookie still signs this browser
  * session in to Gemini. The container reports a bare "HTTP 400" when Google
  * refuses the session during model discovery, which reads like a bug; a
@@ -105,38 +152,36 @@ export async function checkGeminiSession({ cookie, authUser = "", fetchImpl } = 
 
   const slot = String(authUser || "").trim();
   const url = `${GEMINI_APP_URL}${slot ? `/u/${slot}` : ""}/app?hl=en`;
-  const doFetch = fetchImpl || undiciFetch;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new Error("timeout")), SESSION_CHECK_TIMEOUT_MS);
-  try {
-    const response = await doFetch(url, {
-      method: "GET",
-      redirect: "manual",
-      signal: controller.signal,
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "en-US,en;q=0.9",
-        "X-Same-Domain": "1",
-        Cookie: value,
-      },
-    });
 
-    const location = response.headers?.get?.("location") || "";
-    if (response.status >= 300 && response.status < 400 && /accounts\.google\.com/i.test(location)) {
-      return { signedOut: true, reason: "signin_redirect", status: response.status };
+  let result;
+  if (fetchImpl) {
+    try {
+      const response = await fetchImpl(url, {
+        method: "GET",
+        redirect: "manual",
+        headers: { Cookie: value, "X-Same-Domain": "1" },
+      });
+      result = {
+        status: response.status,
+        location: response.headers?.get?.("location") || "",
+        body: await response.text(),
+      };
+    } catch (error) {
+      return { signedOut: false, reason: error?.message || "session_check_failed" };
     }
-    if (!response.ok) return { signedOut: false, reason: `http_${response.status}` };
-
-    const body = await response.text();
-    if (/"SNlM0e"\s*:/.test(body)) return { signedOut: false, reason: "ok" };
-    return { signedOut: true, reason: "no_session_token", status: response.status };
-  } catch (error) {
-    return { signedOut: false, reason: error?.message || "session_check_failed" };
-  } finally {
-    clearTimeout(timer);
+  } else {
+    result = await fetchGeminiPage(url, value);
   }
+
+  if (result.error) return { signedOut: false, reason: result.error };
+  if (result.status >= 300 && result.status < 400 && /accounts\.google\.com/i.test(result.location)) {
+    return { signedOut: true, reason: "signin_redirect", status: result.status };
+  }
+  if (result.status < 200 || result.status >= 300) {
+    return { signedOut: false, reason: `http_${result.status}` };
+  }
+  if (/"SNlM0e"\s*:/.test(result.body)) return { signedOut: false, reason: "ok" };
+  return { signedOut: true, reason: "no_session_token", status: result.status };
 }
 
 const SIGNED_OUT_MESSAGE =
