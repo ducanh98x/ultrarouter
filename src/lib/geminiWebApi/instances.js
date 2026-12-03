@@ -15,6 +15,7 @@ import { createDocker } from "./docker.js";
 import { normalizeAuthUser, parseGeminiCookie } from "./cookies.js";
 import { checkHealth, clearInputImagesCache, fetchModels, testInstance } from "./health.js";
 import { pickContainerErrorLine } from "./logs.js";
+import { GEMINI_WEB_API_DEFAULT_IMAGE, isGeminiWebApiLocalImage } from "@/shared/constants/geminiWebApi.js";
 import {
   LABEL_CONNECTION,
   PROVIDER_ID,
@@ -42,7 +43,7 @@ const HEALTH_TIMEOUT_MS = 60_000;
 const HEALTH_INTERVAL_MS = 1_000;
 
 const DEFAULT_CONFIG = {
-  image: "ghcr.io/ntthanh2603/gemini-web-to-api:latest",
+  image: GEMINI_WEB_API_DEFAULT_IMAGE,
   defaultRefreshInterval: 1440,
   portRange: [41000, 41999],
 };
@@ -109,6 +110,15 @@ async function ensureDocker() {
 
 async function ensureImage(docker, image) {
   if (await docker.imagePresent(image)) return { pulled: false };
+  // The media build lives only locally (built from vendor/gemini-web-to-api).
+  // Pulling it would fail against a registry that does not host it, so stop
+  // with an actionable message instead.
+  if (isGeminiWebApiLocalImage(image)) {
+    throw httpError(
+      400,
+      `Image ${image} chưa được build từ source. Bấm "Build from source" trên trang Gemini Web API rồi thử lại.`
+    );
+  }
   const pull = await docker.pull(image);
   if (!pull.ok) {
     throw httpError(

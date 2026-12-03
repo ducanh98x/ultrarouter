@@ -2,8 +2,9 @@
 // "Build from source"). Changing that image must recreate the container with
 // the new tag, while an update that leaves the image alone must not.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GEMINI_WEB_API_DEFAULT_IMAGE } from "@/shared/constants/geminiWebApi.js";
 
-const DEFAULT_IMAGE = "ghcr.io/ntthanh2603/gemini-web-to-api:latest";
+const DEFAULT_IMAGE = GEMINI_WEB_API_DEFAULT_IMAGE;
 const BUILT_IMAGE = "ultrarouter/gemini-web-to-api:local-202612020101";
 
 const mocks = vi.hoisted(() => ({
@@ -153,5 +154,16 @@ describe("gemini-web-api instance image tag", () => {
     expect(docker.removeContainer).not.toHaveBeenCalled();
     expect(docker.runContainer).not.toHaveBeenCalled();
     expect(connection.providerSpecificData.image).toBe(DEFAULT_IMAGE);
+  });
+
+  it("asks the user to build when a local media image is missing", async () => {
+    docker.imagePresent.mockResolvedValue(false);
+
+    await expect(
+      updateInstance(connection.id, { image: BUILT_IMAGE })
+    ).rejects.toThrow(/Build from source/i);
+
+    expect(docker.pull).not.toHaveBeenCalled();
+    expect(docker.runContainer).not.toHaveBeenCalled();
   });
 });

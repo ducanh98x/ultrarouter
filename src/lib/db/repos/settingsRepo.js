@@ -1,5 +1,9 @@
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
+import {
+  GEMINI_WEB_API_DEFAULT_IMAGE,
+  GEMINI_WEB_API_LEGACY_IMAGE,
+} from "@/shared/constants/geminiWebApi.js";
 
 const DEFAULT_MITM_ROUTER_BASE = "http://localhost:20128";
 const DEFAULT_HEADROOM_URL = process.env.HEADROOM_URL || "http://localhost:8787";
@@ -71,7 +75,7 @@ const DEFAULT_SETTINGS = {
   providerOverrides: {},
   // Gemini Web API (one Docker container per account).
   geminiWebApi: {
-    image: "ghcr.io/ntthanh2603/gemini-web-to-api:latest",
+    image: GEMINI_WEB_API_DEFAULT_IMAGE,
     defaultRefreshInterval: 1440,
     portRange: [41000, 41999],
   },
@@ -86,6 +90,17 @@ async function readRaw() {
 // Merge raw settings with defaults; backward-compat for missing keys
 export function mergeWithDefaults(raw) {
   const merged = { ...DEFAULT_SETTINGS, ...(raw || {}) };
+  // Nested defaults must survive an older settings row that stored only part
+  // of the object.
+  merged.geminiWebApi = {
+    ...DEFAULT_SETTINGS.geminiWebApi,
+    ...((raw || {}).geminiWebApi || {}),
+  };
+  // The upstream GHCR image predates the media fixes; an install that never
+  // chose an image should move to the local source build.
+  if (merged.geminiWebApi.image === GEMINI_WEB_API_LEGACY_IMAGE) {
+    merged.geminiWebApi.image = GEMINI_WEB_API_DEFAULT_IMAGE;
+  }
   for (const [key, defVal] of Object.entries(DEFAULT_SETTINGS)) {
     if (merged[key] === undefined) {
       if (

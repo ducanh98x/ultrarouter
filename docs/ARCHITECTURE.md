@@ -488,6 +488,13 @@ Translations are selected dynamically based on source payload shape and provider
 
 `gemini-web-api` (alias `gwa`) serves chat, image and video from one Docker container per Google account. The container is `gemini-web-to-api`, owned by the dashboard lifecycle, and is reached only on loopback through `providerSpecificData.baseUrl` (`http://127.0.0.1:<hostPort>/openai/v1`). Image and video requests use the same model ids as chat (`gemini-auto`, …): the container's media endpoints accept any id from `/openai/v1/models`, and the registry's `mediaModelKinds` publishes those ids under image/video in the catalog.
 
+### Container image
+
+The default image is the local build from this repository's vendored fork: **`ultrarouter/gemini-web-to-api:latest`** (`vendor/gemini-web-to-api`). It carries the media fixes — reference images, the Google signed download chain for generated images and videos, and the `/health` `capabilities.inputImages` marker. The upstream `ghcr.io/ntthanh2603/gemini-web-to-api:latest` image predates those fixes, is no longer a default, and is skipped by the media gate.
+
+Build it once with **Build from source** (or `POST /api/gemini-web-api/image/build`, which tags the default above), then create/recreate instances. Creating an instance while the local tag is missing returns an actionable "build from source first" error instead of trying to pull a tag no registry hosts. Old settings rows that still hold the upstream tag migrate to the local default on read.
+
+
 ```mermaid
 flowchart LR
     C[Client] -->|POST /v1/images/generations| IR[src/sse/handlers/imageGeneration.js]

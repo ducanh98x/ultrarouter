@@ -3,10 +3,14 @@ import path from "node:path";
 import { NextResponse } from "next/server";
 import { apiError, readJson } from "@/lib/geminiWebApi/api";
 import { getDocker } from "@/lib/geminiWebApi/instances";
+import {
+  GEMINI_WEB_API_DEFAULT_IMAGE,
+  GEMINI_WEB_API_VENDOR_DIR,
+} from "@/shared/constants/geminiWebApi.js";
 
 export const dynamic = "force-dynamic";
 
-const VENDOR_DIR = path.join(process.cwd(), "vendor", "gemini-web-to-api");
+const VENDOR_DIR = path.join(process.cwd(), GEMINI_WEB_API_VENDOR_DIR);
 
 // POST /api/gemini-web-api/image/build — rebuild the image from the vendored fork.
 export async function POST(request) {
@@ -23,8 +27,7 @@ export async function POST(request) {
       );
     }
 
-    const tag = String(body.tag || "").trim() ||
-      `ultrarouter/gemini-web-to-api:local-${new Date().toISOString().replace(/[-:TZ.]/g, "").slice(0, 12)}`;
+    const tag = String(body.tag || "").trim() || GEMINI_WEB_API_DEFAULT_IMAGE;
 
     const docker = getDocker();
     const status = await docker.detect();
