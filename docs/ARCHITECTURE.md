@@ -496,7 +496,7 @@ The published tag is a registry image: creating an instance pulls it when missin
 
 ### Cookie persistence
 
-Each instance mounts the named volume `ur-gwa-<connectionId>` (from `volumeNameFor`) at `/home/appuser/.cookies`; the mount target and volume name are stable, so a rebuilt or recreated container keeps the volume. The container writes the rotated Gemini session to `.cookies/pushed-session.json` and resumes it on restart while `GEMINI_COOKIES` is unchanged, so a saved session survives an image update or recreate and needs no fresh cookie. The volume is removed only when the instance is deleted or an orphan is cleaned up.
+Each instance mounts the named volume `ur-gwa-<connectionId>` (from `volumeNameFor`) at `/home/appuser/.cookies`; the mount target and volume name are stable, so a rebuilt or recreated container keeps the volume. The container writes the rotated Gemini session to `.cookies/pushed-session.json` and resumes it on restart while `GEMINI_COOKIES` is unchanged, so a saved session survives an image update or recreate and needs no fresh cookie. The volume is removed when the instance is deleted or an orphan is cleaned up.
 
 Docker creates a named volume root-owned, which made that write fail with `Failed to save the live session ... permission denied`. Two layers handle it:
 
@@ -507,6 +507,7 @@ Docker creates a named volume root-owned, which made that write fail with `Faile
 
 The repair is fail-open: `repairVolumeOwnership()` in `instances.js` logs the helper's error and the container still starts, so a read-only or busy volume cannot block chat. A volume created by an older image has no saved session, so the first deploy of this fix still needs one fresh cookie; after that the session persists.
 
+### Request flow
 
 ```mermaid
 flowchart LR
