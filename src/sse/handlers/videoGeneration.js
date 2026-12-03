@@ -18,7 +18,7 @@ import { fetch as undiciFetch } from "undici";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
-import { checkGeminiWebMediaCapable } from "@/lib/geminiWebApi/mediaCapability.js";
+import { checkGeminiWebMediaCapable, resolveMediaCapabilityExhaustion } from "@/lib/geminiWebApi/mediaCapability.js";
 
 const GEMINI_WEB_API_PROVIDER = "gemini-web-api";
 
@@ -350,11 +350,25 @@ export async function handleVideoCreate(request, action) {
   const excludeConnectionIds = new Set();
   let lastError = null;
   let lastStatus = null;
+  // A rebuild 400 is only honest when every skipped connection was
+  // definitively unpatched; any unverified probe makes exhaustion a 503.
+  let mediaCapabilitySkips = 0;
+  let sawUnverifiedMedia = false;
+  let allMediaCapabilitySkipsUnpatched = true;
 
   while (true) {
     const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { preferredConnectionId });
 
     if (!credentials || credentials.allRateLimited) {
+      const capabilityExhaustion = resolveMediaCapabilityExhaustion(provider, {
+        skipped: mediaCapabilitySkips,
+        sawUnverified: sawUnverifiedMedia,
+        allUnpatched: allMediaCapabilitySkipsUnpatched,
+        rateLimited: Boolean(credentials?.allRateLimited),
+      });
+      if (capabilityExhaustion) {
+        return errorResponse(capabilityExhaustion.status, capabilityExhaustion.error);
+      }
       if (credentials?.allRateLimited) {
         const errorMsg = lastError || credentials.lastError || "Unavailable";
         const status = lastStatus || Number(credentials.lastErrorCode) || HTTP_STATUS.SERVICE_UNAVAILABLE;
@@ -374,14 +388,15 @@ export async function handleVideoCreate(request, action) {
     // job to an old container that later fails the download.
     if (provider === GEMINI_WEB_API_PROVIDER) {
       const mediaGate = await checkGeminiWebMediaCapable(provider, refreshedCredentials);
-      if (mediaGate) {
+      if (mediaGate.outcome !== "capable") {
         log.warn(
           "VIDEO",
           `[${provider}/${model || "video"}] skip connection ${credentials.connectionId.slice(0, 8)}: ${mediaGate.error}`
         );
         excludeConnectionIds.add(credentials.connectionId);
-        lastError = mediaGate.error;
-        lastStatus = mediaGate.status;
+        mediaCapabilitySkips += 1;
+        if (mediaGate.outcome === "unverified") sawUnverifiedMedia = true;
+        if (mediaGate.outcome !== "unpatched") allMediaCapabilitySkipsUnpatched = false;
         continue;
       }
     }

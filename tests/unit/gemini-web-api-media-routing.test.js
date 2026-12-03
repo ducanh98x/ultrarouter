@@ -76,17 +76,19 @@ import { handleVideoCreate } from "@/sse/handlers/videoGeneration.js";
 const OLD_ID = "11111111-1111-4111-8111-111111111111";
 const PATCHED_ID = "22222222-2222-4222-8222-222222222222";
 
-function startContainer({ inputImages } = {}) {
+function startContainer({ inputImages, healthStatus = 200 } = {}) {
   const requests = [];
   const server = http.createServer((req, res) => {
     requests.push({ method: req.method, url: req.url, body: null });
     if (req.url === "/health") {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({
-        status: "ok",
-        service: "gemini-web-to-api",
-        ...(inputImages === undefined ? {} : { capabilities: { inputImages } }),
-      }));
+      res.writeHead(healthStatus, { "content-type": "application/json" });
+      res.end(JSON.stringify(healthStatus === 200
+        ? {
+            status: "ok",
+            service: "gemini-web-to-api",
+            ...(inputImages === undefined ? {} : { capabilities: { inputImages } }),
+          }
+        : { error: "busy" }));
       return;
     }
     res.writeHead(200, { "content-type": "application/json" });
@@ -103,10 +105,20 @@ function startContainer({ inputImages } = {}) {
   });
 }
 
+const NO_URL_ID = "33333333-3333-4333-8333-333333333333";
+const UNVERIFIED_ID = "44444444-4444-4444-8444-444444444444";
+const UNVERIFIED_MESSAGE_RE = /media capability could not be verified/;
+
 const connection = (connectionId, baseUrl, provider = "gemini-web-api") => ({
   connectionId,
   provider,
   providerSpecificData: { baseUrl: `${baseUrl}/openai/v1` },
+});
+
+const connectionWithoutUrl = (connectionId) => ({
+  connectionId,
+  provider: "gemini-web-api",
+  providerSpecificData: {},
 });
 
 const imageRequest = () =>
@@ -125,11 +137,13 @@ const videoRequest = () =>
 async function withContainers(run) {
   const old = await startContainer({});
   const patched = await startContainer({ inputImages: true });
+  const broken = await startContainer({ healthStatus: 500 });
   try {
-    await run({ old, patched });
+    await run({ old, patched, broken });
   } finally {
     await old.close();
     await patched.close();
+    await broken.close();
   }
 }
 
@@ -193,6 +207,52 @@ describe("gemini-web-api media routing gate — image", () => {
       expect(old.requests).toEqual([]);
     });
   });
+
+  it("returns 503 for [unpatched, unverified] instead of the rebuild 400", async () => {
+    await withContainers(async ({ old, broken }) => {
+      mocks.connections = [connection(OLD_ID, old.origin), connection(UNVERIFIED_ID, broken.origin)];
+
+      const res = await handleImageGeneration(imageRequest());
+
+      expect(res.status).toBe(503);
+      expect((await res.json()).error.message).toMatch(UNVERIFIED_MESSAGE_RE);
+      expect(mocks.imageCore).not.toHaveBeenCalled();
+    });
+  });
+
+  it("returns 503 for [unverified, unpatched] in the other order", async () => {
+    await withContainers(async ({ old, broken }) => {
+      mocks.connections = [connection(UNVERIFIED_ID, broken.origin), connection(OLD_ID, old.origin)];
+
+      const res = await handleImageGeneration(imageRequest());
+
+      expect(res.status).toBe(503);
+      expect((await res.json()).error.message).toMatch(UNVERIFIED_MESSAGE_RE);
+      expect(mocks.imageCore).not.toHaveBeenCalled();
+    });
+  });
+
+  it("returns 503 when every gwa container is unverified", async () => {
+    await withContainers(async ({ broken }) => {
+      mocks.connections = [connection(UNVERIFIED_ID, broken.origin)];
+
+      const res = await handleImageGeneration(imageRequest());
+
+      expect(res.status).toBe(503);
+      expect((await res.json()).error.message).toMatch(UNVERIFIED_MESSAGE_RE);
+      expect(mocks.imageCore).not.toHaveBeenCalled();
+    });
+  });
+
+  it("fails closed as unverified when the connection has no base URL", async () => {
+    mocks.connections = [connectionWithoutUrl(NO_URL_ID)];
+
+    const res = await handleImageGeneration(imageRequest());
+
+    expect(res.status).toBe(503);
+    expect((await res.json()).error.message).toMatch(UNVERIFIED_MESSAGE_RE);
+    expect(mocks.imageCore).not.toHaveBeenCalled();
+  });
 });
 
 describe("gemini-web-api media routing gate — video create", () => {
@@ -236,6 +296,42 @@ describe("gemini-web-api media routing gate — video create", () => {
 
       expect(res.status).toBe(200);
       expect(mocks.videoCore.mock.calls[0][0].credentials.connectionId).toBe(PATCHED_ID);
+    });
+  });
+
+  it("returns 503 for [unpatched, unverified] instead of the rebuild 400", async () => {
+    await withContainers(async ({ old, broken }) => {
+      mocks.connections = [connection(OLD_ID, old.origin), connection(UNVERIFIED_ID, broken.origin)];
+
+      const res = await handleVideoCreate(videoRequest(), "generations");
+
+      expect(res.status).toBe(503);
+      expect((await res.json()).error.message).toMatch(UNVERIFIED_MESSAGE_RE);
+      expect(mocks.videoCore).not.toHaveBeenCalled();
+    });
+  });
+
+  it("returns 503 for [unverified, unpatched] in the other order", async () => {
+    await withContainers(async ({ old, broken }) => {
+      mocks.connections = [connection(UNVERIFIED_ID, broken.origin), connection(OLD_ID, old.origin)];
+
+      const res = await handleVideoCreate(videoRequest(), "generations");
+
+      expect(res.status).toBe(503);
+      expect((await res.json()).error.message).toMatch(UNVERIFIED_MESSAGE_RE);
+      expect(mocks.videoCore).not.toHaveBeenCalled();
+    });
+  });
+
+  it("returns 503 when every gwa container is unverified", async () => {
+    await withContainers(async ({ broken }) => {
+      mocks.connections = [connection(UNVERIFIED_ID, broken.origin)];
+
+      const res = await handleVideoCreate(videoRequest(), "generations");
+
+      expect(res.status).toBe(503);
+      expect((await res.json()).error.message).toMatch(UNVERIFIED_MESSAGE_RE);
+      expect(mocks.videoCore).not.toHaveBeenCalled();
     });
   });
 });
