@@ -106,6 +106,49 @@ describe("gemini-web-api docker wrapper", () => {
     expect(calls[1]).toEqual(["update", "--cpus", "2", "x"]);
   });
 
+  it("re-owns a cookie volume with a one-shot root helper", async () => {
+    const calls = [];
+    const docker = createDocker({
+      spawnImpl: fakeSpawn(({ args, child }) => {
+        calls.push(args);
+        respond(child, { stdout: "" });
+      }),
+    });
+    const result = await docker.chownVolume("ur-gwa-abcdef123456", {
+      image: "ghcr.io/example/image:latest",
+    });
+
+    expect(result).toMatchObject({ ok: true, stdout: "", stderr: "" });
+    expect(calls[0]).toEqual([
+      "run", "--rm",
+      "-u", "0",
+      "--entrypoint", "/bin/sh",
+      "-v", "ur-gwa-abcdef123456:/target",
+      "ghcr.io/example/image:latest",
+      "-c", "chown -R 100:101 /target && chmod 700 /target",
+    ]);
+    // The helper only touches paths, so a cookie can never leak into argv.
+    expect(calls[0].join(" ")).not.toContain("__Secure-1PSID");
+  });
+
+  it("accepts an explicit uid/gid and reports helper failures", async () => {
+    const calls = [];
+    const docker = createDocker({
+      spawnImpl: fakeSpawn(({ args, child }) => {
+        calls.push(args);
+        respond(child, { stderr: "read-only file system", code: 1 });
+      }),
+    });
+    const result = await docker.chownVolume("vol", {
+      image: "img",
+      uid: 1000,
+      gid: 1000,
+    });
+
+    expect(calls[0].at(-1)).toBe("chown -R 1000:1000 /target && chmod 700 /target");
+    expect(result).toMatchObject({ ok: false, stderr: "read-only file system" });
+  });
+
   it("returns a download link instead of installing on non-Linux", async () => {
     const docker = createDocker({ spawnImpl: fakeSpawn(({ child }) => respond(child)) });
     const result = await docker.installLinux({ dryRun: true });

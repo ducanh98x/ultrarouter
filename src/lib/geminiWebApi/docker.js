@@ -137,6 +137,29 @@ export function createDocker({ spawnImpl = spawn } = {}) {
     return run(["run", "-d", ...args], { timeoutMs: 120_000 });
   }
 
+  /**
+   * Re-own a named volume created by an older image. Docker creates a named
+   * volume root-owned, so the container's appuser (100:101) cannot write the
+   * rotated session to `.cookies`. A one-shot helper container fixes it.
+   * Only paths are passed, never cookie values.
+   */
+  async function chownVolume(volumeName, { image, uid = 100, gid = 101 } = {}) {
+    if (!volumeName) return { ok: false, stdout: "", stderr: "missing volume name" };
+    if (!image) return { ok: false, stdout: "", stderr: "missing image reference" };
+    const result = await run(
+      [
+        "run", "--rm",
+        "-u", "0",
+        "--entrypoint", "/bin/sh",
+        "-v", `${volumeName}:/target`,
+        image,
+        "-c", `chown -R ${uid}:${gid} /target && chmod 700 /target`,
+      ],
+      { timeoutMs: 120_000 }
+    );
+    return { ok: result.ok, stdout: result.stdout, stderr: result.stderr };
+  }
+
   async function updateContainer(name, args) {
     return run(["update", ...args, name], { timeoutMs: 30_000 });
   }
@@ -224,6 +247,7 @@ export function createDocker({ spawnImpl = spawn } = {}) {
     listManaged,
     inspect,
     runContainer,
+    chownVolume,
     updateContainer,
     removeContainer,
     removeVolume,

@@ -195,6 +195,27 @@ async function waitForHealth(baseUrl, { timeoutMs = HEALTH_TIMEOUT_MS } = {}) {
   return false;
 }
 
+// A named volume is created root-owned the first time it is mounted, so the
+// container's appuser cannot write the rotated session to
+// `.cookies/pushed-session.json`. Repairing ownership is best effort: a
+// read-only or busy volume must not block chat.
+async function repairVolumeOwnership(docker, { volumeName, image }) {
+  if (typeof docker.chownVolume !== "function") return false;
+  try {
+    const result = await docker.chownVolume(volumeName, { image });
+    if (result?.ok) return true;
+    const detail = (result?.stderr || result?.stdout || "").trim().slice(-300);
+    console.warn(
+      `[gemini-web-api] volume ownership repair failed for ${volumeName}${detail ? `: ${detail}` : ""}`
+    );
+  } catch (error) {
+    console.warn(
+      `[gemini-web-api] volume ownership repair failed for ${volumeName}: ${error?.message || error}`
+    );
+  }
+  return false;
+}
+
 async function runContainer({ docker, connectionId, containerName, volumeName, hostPort, image, cpus, memoryMB, env }) {
   const envFile = await writeEnvFile(containerName, env);
   try {
@@ -366,6 +387,8 @@ export async function createInstance(payload = {}) {
   const volumeName = volumeNameFor(connection.id);
   const baseUrl = baseUrlFor(port);
 
+  await repairVolumeOwnership(docker, { volumeName, image });
+
   try {
     await runContainer({
       docker,
@@ -429,6 +452,8 @@ async function recreateInstance({ docker, connection, next }) {
 
   await docker.stopContainer(containerName).catch(() => {});
   await docker.removeContainer(containerName).catch(() => {});
+
+  await repairVolumeOwnership(docker, { volumeName, image });
 
   try {
     await runContainer({
@@ -577,6 +602,11 @@ export async function startInstance(id) {
   const containerName = data.containerName || containerNameFor(connection.id);
   const { docker } = await ensureDocker();
 
+  await repairVolumeOwnership(docker, {
+    volumeName: volumeNameFor(connection.id),
+    image: data.image || DEFAULT_CONFIG.image,
+  });
+
   const result = await docker.startContainer(containerName);
   if (!result.ok) {
     throw httpError(502, `docker start thất bại: ${(result.stderr || result.stdout || "").trim().slice(-400)}`);
@@ -615,6 +645,11 @@ export async function restartInstance(id) {
   const data = connection.providerSpecificData || {};
   const containerName = data.containerName || containerNameFor(connection.id);
   const { docker } = await ensureDocker();
+
+  await repairVolumeOwnership(docker, {
+    volumeName: volumeNameFor(connection.id),
+    image: data.image || DEFAULT_CONFIG.image,
+  });
 
   const result = await docker.restartContainer(containerName);
   if (!result.ok) {
