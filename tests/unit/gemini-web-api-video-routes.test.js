@@ -17,6 +17,7 @@ const env = vi.hoisted(() => ({
 const UPSTREAM_ID = "video_0123456789abcdef0123456789abcdef";
 const MISSING_UPSTREAM_ID = "video_ffffffffffffffffffffffffffffffff";
 const SECRET_UPSTREAM_ID = "video_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+const FAILED_UPSTREAM_ID = "video_dddddddddddddddddddddddddddddddd";
 
 const state = vi.hoisted(() => ({ connections: new Map(), updates: [] }));
 
@@ -120,7 +121,12 @@ beforeAll(async () => {
       }
       if (req.method === "GET" && req.url === `/openai/v1/videos/${UPSTREAM_ID}`) {
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ id: UPSTREAM_ID, status: "completed" }));
+        res.end(JSON.stringify({ id: UPSTREAM_ID, status: "completed", seconds: 8 }));
+        return;
+      }
+      if (req.method === "GET" && req.url === `/openai/v1/videos/${FAILED_UPSTREAM_ID}`) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ id: FAILED_UPSTREAM_ID, status: "failed", error: "render failed" }));
         return;
       }
       if (req.method === "GET" && req.url === `/openai/v1/videos/${UPSTREAM_ID}/content`) {
@@ -198,6 +204,8 @@ describe("gemini-web-api video routes", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.id).toMatch(/^gwa_[A-Za-z0-9_-]+$/);
+    expect(body.request_id).toBe(body.id);
+    expect(body.status).toBe("pending");
     expect(decodeJobId(body.id)).toEqual({ connectionId: env.connectionId, upstreamId: UPSTREAM_ID });
     expect(res.headers.get("x-ur-connection-id")).toBe(env.connectionId);
 
@@ -215,11 +223,27 @@ describe("gemini-web-api video routes", () => {
 
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.status).toBe("completed");
+    expect(body.status).toBe("done");
     expect(body.id).toBe(created.id);
+    expect(body.request_id).toBe(created.id);
+    expect(body.video.url).toBe(`http://localhost/v1/videos/${created.id}/content`);
+    expect(body.video.duration).toBe(8);
     expect(body.content_url).toBe(`/v1/videos/${created.id}/content`);
     expect(JSON.stringify(body)).not.toContain(UPSTREAM_ID);
     expect(requests.some((r) => r.url === `/openai/v1/videos/${UPSTREAM_ID}` && !r.headers["x-connection-id"])).toBe(true);
+  });
+
+  it("maps a failed poll to status failed with an error object", async () => {
+    const id = encodeJobId(env.connectionId, FAILED_UPSTREAM_ID);
+
+    const res = await getVideo(pollRequest(id), params(id));
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.status).toBe("failed");
+    expect(body.id).toBe(id);
+    expect(body.request_id).toBe(id);
+    expect(body.error).toEqual({ message: "render failed" });
   });
 
   it("streams the container video bytes from the content route", async () => {

@@ -83,4 +83,5 @@ Common fields above work everywhere. These add/override:
 | `stability-ai` | `style` (preset), `output_format` | `size` → `aspect_ratio` |
 | `black-forest-labs` (FLUX) | `image` (ref) | `size` → exact `width`/`height`; async |
 | `runwayml` | `image` (ref) | `size` → ratio; async; video models exist |
+| `gemini-web-api` / `gwa` | `image`, `images[]` (data URLs, reference/edit); same model ids as chat | Returns `data[0].b64_json` plus a `data:` `url`; no remote image URLs |
 | `sdwebui`, `comfyui` | — | Localhost noAuth (`:7860` / `:8188`) |

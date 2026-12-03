@@ -1,11 +1,18 @@
 ---
 name: ultrarouter-video
-description: Generate videos via UltraRouter /v1/videos/generations using xAI Grok Imagine (grok-imagine-video). Async job flow - submit, poll request_id until done, download MP4. Use when the user wants to create, generate, or render a video, text-to-video (txt2vid), or image-to-video.
+description: Generate videos via UltraRouter /v1/videos/generations using xAI Grok Imagine or Gemini Web API. Async job flow - submit, poll request_id until done, download MP4. Use when the user wants to create, generate, or render a video, text-to-video (txt2vid), or image-to-video.
 ---
 
-# UltraRouter — Video Generation (xAI Grok Imagine)
+# UltraRouter — Video Generation
 
 Requires `ULTRAROUTER_URL` (and `ULTRAROUTER_KEY` if auth enabled). See https://raw.githubusercontent.com/ducanh98x/ultrarouter/refs/heads/master/skills/ultrarouter/SKILL.md for setup.
+
+Two providers share the same async contract (submit → poll `request_id` → download `video.url`):
+
+- **xAI Grok Imagine** (`xai/grok-imagine-video`) — text-to-video, image-to-video, edits, extensions.
+- **Gemini Web API** (`gemini-web-api/...`) — text-to-video and image-to-video through the account's local container.
+
+## xAI Grok Imagine
 
 Requires a connected **xAI account** in the UltraRouter dashboard — either **Grok Build OAuth** (SuperGrok / X Premium+ subscription sign-in) or a direct **xAI API key** from console.x.ai. The two are separate auth types with separate billing; the dashboard shows which one each connection uses.
 
@@ -68,9 +75,35 @@ ultrarouter xai video \
 
 Submits, polls with progress, downloads to `video.mp4.part`, atomically renames on success. Ctrl+C cancels cleanly; non-zero exit on failure.
 
-## Notes & limits
+## xAI notes & limits
 
 - Jobs are **account-bound** upstream: poll with the same connection that created the job (`x-connection-id` header, value from the create response's `x-ur-connection-id`).
 - Creation POSTs are **never auto-retried** (a retry could create and bill two videos). Only a 401→token-refresh→single-retry is performed, which upstream rejects before job creation.
 - Video models are tagged `kind: "video"` and are excluded from chat model lists and chat fallback combos.
 - Grok Build **subscription OAuth** tokens are sent to the same `api.x.ai/v1/videos` endpoints as API keys; whether a given subscription tier includes video-generation quota is controlled by xAI and is not verified by UltraRouter — a `403`/`permission_denied` from upstream means the connected account has no video access.
+
+## Gemini Web API (gwa)
+
+Connect a **Gemini Web API** account in the dashboard (one local container per Google account). Model ids are the same as chat, prefixed with the provider: `gemini-web-api/<model>` (e.g. `gemini-web-api/gemini-auto`).
+
+The async contract is identical:
+
+```bash
+curl -X POST "$ULTRAROUTER_URL/v1/videos/generations" \
+  -H "Authorization: Bearer $ULTRAROUTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"gemini-web-api/gemini-auto","prompt":"A cinematic tracking shot through a neon city at night"}'
+# → {"request_id":"gwa_…","id":"gwa_…","status":"pending"}
+
+curl "$ULTRAROUTER_URL/v1/videos/gwa_…" \
+  -H "Authorization: Bearer $ULTRAROUTER_KEY"
+# → {"status":"pending","progress":42,…}
+# → {"status":"done","video":{"url":"$ULTRAROUTER_URL/v1/videos/gwa_…/content","duration":8},…}
+# → {"status":"failed","error":{"message":"…"}}
+```
+
+- `request_id` and `id` are the same opaque `gwa_…` value on create and on every poll.
+- Download `video.url` on `done`: it streams the MP4 through UltraRouter (the container itself is loopback-only).
+- **No `x-connection-id` is required for gwa polls** — the id encodes the owning connection. The header still applies to xAI jobs.
+- Reference images: `image: { "url": "data:image/png;base64,…" }` or `images: ["data:…", { "url": "data:…" }]`. Only base64 data URLs; remote image URLs are rejected with `400`. The container must advertise `capabilities.inputImages` (an old container fails with a rebuild hint instead of silently dropping the image).
+- Limits: **one running video job per account**, ~10 s clip, Gemini decides the final size/duration (there is no `size`/`resolution` contract here), and quota is per connected account.

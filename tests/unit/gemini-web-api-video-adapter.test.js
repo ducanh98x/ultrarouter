@@ -217,11 +217,61 @@ describe("gemini-web-api video reference images", () => {
     }
   });
 
+  it("accepts an image object and unwraps its url", async () => {
+    const server = await startHealthServer({ status: "ok", capabilities: { inputImages: true } });
+    try {
+      const connection = { providerSpecificData: { baseUrl: `${server.origin}/openai/v1` } };
+      const rawBody = JSON.stringify({ prompt: "cat", image: { url: DATA_URL } });
+      await expect(validate(rawBody, connection)).resolves.toBeUndefined();
+
+      const plan = adapter.buildRequest({ rawBody, credentials: connection });
+      expect(JSON.parse(plan.body)).toEqual({ prompt: "cat", images: [DATA_URL] });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("accepts images entries as objects and unwraps their url", async () => {
+    const server = await startHealthServer({ status: "ok", capabilities: { inputImages: true } });
+    try {
+      const connection = { providerSpecificData: { baseUrl: `${server.origin}/openai/v1` } };
+      const rawBody = JSON.stringify({ prompt: "cat", images: [{ url: DATA_URL }] });
+      await expect(validate(rawBody, connection)).resolves.toBeUndefined();
+
+      const plan = adapter.buildRequest({ rawBody, credentials: connection });
+      expect(JSON.parse(plan.body)).toEqual({ prompt: "cat", images: [DATA_URL] });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("accepts a mixed string/object images array", async () => {
+    const server = await startHealthServer({ status: "ok", capabilities: { inputImages: true } });
+    try {
+      const connection = { providerSpecificData: { baseUrl: `${server.origin}/openai/v1` } };
+      const second = "data:image/jpeg;base64,BBB";
+      const rawBody = JSON.stringify({ prompt: "cat", images: [DATA_URL, { url: second }] });
+      await expect(validate(rawBody, connection)).resolves.toBeUndefined();
+
+      const plan = adapter.buildRequest({ rawBody, credentials: connection });
+      expect(JSON.parse(plan.body).images).toEqual([DATA_URL, second]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("rejects an image object without a url string", async () => {
+    await expect(
+      validate(JSON.stringify({ prompt: "cat", image: { href: DATA_URL } }))
+    ).rejects.toThrow("image must be a data URL string");
+  });
+
   it("rejects a non-data URL", async () => {
     await expect(
       validate(JSON.stringify({ prompt: "cat", images: ["https://x/y.png"] }))
     ).rejects.toThrow("images must be data URLs (base64)");
   });
+
 
   it("rejects reference images on an old container without the capability", async () => {
     const server = await startHealthServer({ status: "ok", service: "gemini-web-to-api" });

@@ -58,12 +58,46 @@ describe("gemini-web-api image adapter", () => {
   it("is registered as a local adapter that normalize passes through", () => {
     expect(getImageAdapter("gemini-web-api")).toBe(adapter);
     expect(adapter.local).toBe(true);
-    const body = { created: 1, data: [{ b64_json: "AAA" }] };
+    const body = { created: 1, data: [{ url: "https://example.test/image.png" }] };
     expect(adapter.normalize(body)).toBe(body);
   });
 
   it("skips the bearer refresh path (the container takes no auth)", () => {
     expect(adapter.noAuth).toBe(true);
+  });
+});
+
+describe("gemini-web-api image response normalization", () => {
+  it("adds a PNG data URL next to b64_json", () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]).toString("base64");
+    const out = adapter.normalize({ created: 1, data: [{ b64_json: png }] });
+
+    expect(out.data[0].b64_json).toBe(png);
+    expect(out.data[0].url).toBe(`data:image/png;base64,${png}`);
+  });
+
+  it("detects a JPEG signature", () => {
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]).toString("base64");
+    const out = adapter.normalize({ created: 1, data: [{ b64_json: jpeg }] });
+
+    expect(out.data[0].url).toBe(`data:image/jpeg;base64,${jpeg}`);
+  });
+
+  it("detects a WebP signature", () => {
+    const webp = Buffer.from([0x52, 0x49, 0x46, 0x46, 0x1a, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]).toString("base64");
+    const out = adapter.normalize({ created: 1, data: [{ b64_json: webp }] });
+
+    expect(out.data[0].url).toBe(`data:image/webp;base64,${webp}`);
+  });
+
+  it("defaults an unknown signature to image/png", () => {
+    const out = adapter.normalize({ created: 1, data: [{ b64_json: "AAA" }] });
+    expect(out.data[0].url).toBe("data:image/png;base64,AAA");
+  });
+
+  it("keeps a container-provided url and the body identity", () => {
+    const body = { created: 1, data: [{ b64_json: "AAA", url: "https://example.test/image.png" }] };
+    expect(adapter.normalize(body)).toBe(body);
   });
 });
 
@@ -76,6 +110,25 @@ describe("gemini-web-api image adapter reference images", () => {
   it("accepts a single image string", () => {
     const body = adapter.buildBody("gemini-auto", { prompt: "cat", image: DATA_URL });
     expect(body.images).toEqual([DATA_URL]);
+  });
+
+  it("accepts a single image object and unwraps its url", () => {
+    const body = adapter.buildBody("gemini-auto", { prompt: "cat", image: { url: DATA_URL } });
+    expect(body.images).toEqual([DATA_URL]);
+  });
+
+  it("accepts images entries as objects and unwraps their url", () => {
+    const body = adapter.buildBody("gemini-auto", { prompt: "cat", images: [{ url: DATA_URL }] });
+    expect(body.images).toEqual([DATA_URL]);
+  });
+
+  it("accepts a mixed string/object images array", () => {
+    const second = "data:image/jpeg;base64,BBB";
+    const body = adapter.buildBody("gemini-auto", {
+      prompt: "cat",
+      images: [DATA_URL, { url: second }],
+    });
+    expect(body.images).toEqual([DATA_URL, second]);
   });
 
   it("accepts images as a single string instead of dropping it", () => {

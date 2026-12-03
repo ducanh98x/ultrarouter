@@ -191,11 +191,66 @@ function withConnectionHeader(response, connectionId) {
   return new Response(response.body, { status: response.status, headers });
 }
 
+// The Gemini Web container speaks the OpenAI video shape (`in_progress`,
+// `completed`, `content_url`); the documented UltraRouter contract is
+// `pending|done|failed` with `video.url`. Unknown statuses pass through.
+const CANONICAL_VIDEO_STATUS = {
+  in_progress: "pending",
+  queued: "pending",
+  processing: "pending",
+  pending: "pending",
+  completed: "done",
+  done: "done",
+  succeeded: "done",
+  failed: "failed",
+  error: "failed",
+  cancelled: "failed",
+};
+
+/**
+ * Map a Gemini Web container job body to the canonical UltraRouter video shape.
+ * `id` and `request_id` are the same opaque public id on create and on every
+ * poll, and a finished job points `video.url` at our content proxy so the
+ * client never needs the container's loopback address.
+ */
+export function toCanonicalVideoResponse(json, { publicId, origin } = {}) {
+  if (!json || typeof json !== "object" || !publicId) return json;
+
+  const rawStatus = json.status;
+  const statusKey = typeof rawStatus === "string" ? rawStatus.toLowerCase() : rawStatus;
+  const status = Object.prototype.hasOwnProperty.call(CANONICAL_VIDEO_STATUS, statusKey)
+    ? CANONICAL_VIDEO_STATUS[statusKey]
+    : rawStatus;
+
+  const body = { ...json, id: publicId, request_id: publicId };
+  if (status !== undefined) body.status = status;
+
+  if (status === "done") {
+    const seconds = Number(json.seconds);
+    const base = typeof origin === "string" ? origin.replace(/\/+$/, "") : "";
+    body.video = {
+      ...(json.video && typeof json.video === "object" ? json.video : {}),
+      url: `${base}/v1/videos/${publicId}/content`,
+      ...(Number.isFinite(seconds) ? { duration: seconds } : {}),
+    };
+  }
+
+  if (status === "failed") {
+    const error = json.error;
+    body.error =
+      error && typeof error === "object" && !Array.isArray(error)
+        ? error
+        : { message: typeof error === "string" && error ? error : "Video generation failed" };
+  }
+
+  return body;
+}
+
 /**
  * Gemini Web API jobs are account-bound and the public id encodes the owning
  * connection, so the client only ever sees the opaque `gwa_` id.
  */
-async function rewriteGeminiJobId(response, provider, connectionId) {
+async function shapeGeminiVideoResponse(response, provider, connectionId, origin) {
   if (provider !== GEMINI_WEB_API_PROVIDER || !connectionId) return response;
 
   let json;
@@ -208,9 +263,7 @@ async function rewriteGeminiJobId(response, provider, connectionId) {
   if (!upstreamId) return response;
 
   const publicId = encodeGeminiJobId(connectionId, String(upstreamId));
-  const body = { ...json };
-  if ("id" in json || !("request_id" in json)) body.id = publicId;
-  if ("request_id" in json) body.request_id = publicId;
+  const body = toCanonicalVideoResponse(json, { publicId, origin });
 
   // Keep upstream headers; only the JSON body (and its content type) changed.
   const headers = new Headers(response.headers);
@@ -226,6 +279,7 @@ export async function handleVideoCreate(request, action) {
   const authError = await requireValidApiKey(request);
   if (authError) return authError;
 
+  const origin = new URL(request.url).origin;
   const bodyInfo = await readForwardableBody(request);
   if (bodyInfo.error) return bodyInfo.error;
 
@@ -321,7 +375,7 @@ export async function handleVideoCreate(request, action) {
     if (result.success) {
       await clearAccountError(credentials.connectionId, credentials, model);
       log.info("VIDEO", `${provider.toUpperCase()} | ${action} accepted (connection ${credentials.connectionId})`);
-      const shaped = await rewriteGeminiJobId(result.response, provider, credentials.connectionId);
+      const shaped = await shapeGeminiVideoResponse(result.response, provider, credentials.connectionId, origin);
       return withConnectionHeader(shaped, credentials.connectionId);
     }
 
@@ -358,6 +412,8 @@ export async function handleVideoGet(request, requestId) {
   if (authError) return authError;
 
   if (!requestId) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing video request id");
+
+  const origin = new URL(request.url).origin;
 
   // A Gemini Web API job id encodes its owning connection, so poll without any
   // custom header. Everything else keeps the historical provider resolution.
@@ -403,7 +459,7 @@ export async function handleVideoGet(request, requestId) {
 
   if (result.success) {
     await clearAccountError(credentials.connectionId, credentials, null);
-    const shaped = await rewriteGeminiJobId(result.response, provider, credentials.connectionId);
+    const shaped = await shapeGeminiVideoResponse(result.response, provider, credentials.connectionId, origin);
     return withConnectionHeader(shaped, credentials.connectionId);
   }
 

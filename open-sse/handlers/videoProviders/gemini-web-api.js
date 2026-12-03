@@ -90,32 +90,55 @@ function parseRawBody(rawBody) {
   }
 }
 
-/** `images` (array or single string) plus a single `image` string. */
+/** A reference-image entry: a data URL string or an object with a `url` string. */
+function entryUrl(entry) {
+  if (typeof entry === "string") return entry;
+  if (entry && typeof entry === "object" && !Array.isArray(entry) && typeof entry.url === "string") {
+    return entry.url;
+  }
+  return null;
+}
+
+/** `images` (array or single string) plus a single `image` string/object. */
 function collectImages(parsed) {
   const raw = parsed?.images;
   let images;
-  if (Array.isArray(raw)) images = [...raw];
-  else if (typeof raw === "string") images = [raw];
+  if (Array.isArray(raw)) {
+    images = raw.map((entry) => {
+      const url = entryUrl(entry);
+      if (url == null) throw new Error("images must be data URL strings or objects with a url");
+      return url;
+    });
+  } else if (typeof raw === "string") images = [raw];
   else if (raw != null) {
     throw new Error("images must be a data URL string or an array of data URL strings");
   } else images = [];
 
   const single = parsed?.image;
   if (typeof single === "string") images.push(single);
-  else if (single != null) throw new Error("image must be a data URL string");
+  else if (single && typeof single === "object" && !Array.isArray(single) && typeof single.url === "string") {
+    images.push(single.url);
+  } else if (single != null) throw new Error("image must be a data URL string");
   return images;
 }
 
 /**
  * The container only reads `images`; promote a single `image` / string `images`
- * to that array. An untouched body is returned byte-identical (text-to-video).
+ * to that array and unwrap `{ url }` entries. An untouched body is returned
+ * byte-identical (text-to-video, or an array of plain strings).
  */
 function normalizeForwardBody(rawBody) {
   const parsed = parseRawBody(rawBody);
   if (!parsed) return rawBody;
 
-  const singleImage = parsed.image != null;
-  if (!singleImage && typeof parsed.images !== "string") return rawBody;
+  const rawImages = parsed.images;
+  const plainStringArray =
+    Array.isArray(rawImages) && rawImages.every((entry) => typeof entry === "string");
+  const needsRewrite =
+    parsed.image != null ||
+    (rawImages != null && !plainStringArray);
+
+  if (!needsRewrite) return rawBody;
 
   const images = collectImages(parsed);
   const rest = { ...parsed };

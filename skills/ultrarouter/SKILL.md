@@ -23,6 +23,7 @@ Verify: `curl $ULTRAROUTER_URL/api/health` → `{"ok":true}`
 ```bash
 curl $ULTRAROUTER_URL/v1/models                  # chat/LLM (default)
 curl $ULTRAROUTER_URL/v1/models/image            # image-gen
+curl $ULTRAROUTER_URL/v1/models/video            # video-gen
 curl $ULTRAROUTER_URL/v1/models/tts              # text-to-speech
 curl $ULTRAROUTER_URL/v1/models/embedding        # embeddings
 curl $ULTRAROUTER_URL/v1/models/web              # web search + fetch (entries have `kind` field)
@@ -48,6 +49,7 @@ When the user needs a specific capability, fetch that skill's `SKILL.md` from it
 |---|---|
 | Chat / code-gen | https://raw.githubusercontent.com/ducanh98x/ultrarouter/refs/heads/master/skills/ultrarouter-chat/SKILL.md |
 | Image generation | https://raw.githubusercontent.com/ducanh98x/ultrarouter/refs/heads/master/skills/ultrarouter-image/SKILL.md |
+| Video generation | https://raw.githubusercontent.com/ducanh98x/ultrarouter/refs/heads/master/skills/ultrarouter-video/SKILL.md |
 | Text-to-speech | https://raw.githubusercontent.com/ducanh98x/ultrarouter/refs/heads/master/skills/ultrarouter-tts/SKILL.md |
 | Speech-to-text | https://raw.githubusercontent.com/ducanh98x/ultrarouter/refs/heads/master/skills/ultrarouter-stt/SKILL.md |
 | Embeddings | https://raw.githubusercontent.com/ducanh98x/ultrarouter/refs/heads/master/skills/ultrarouter-embeddings/SKILL.md |

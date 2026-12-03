@@ -25,20 +25,80 @@ function resolveBaseUrl(credentials) {
   return normalizeBaseUrl(credentials?.providerSpecificData?.baseUrl) || FALLBACK_URL || "";
 }
 
-/** `images` (array or single string) plus a single `image` string. */
+/** A reference-image entry: a data URL string or an object with a `url` string. */
+function entryUrl(entry) {
+  if (typeof entry === "string") return entry;
+  if (entry && typeof entry === "object" && !Array.isArray(entry) && typeof entry.url === "string") {
+    return entry.url;
+  }
+  return null;
+}
+
+/** `images` (array or single string) plus a single `image` string/object. */
 function collectImages(body) {
   const raw = body?.images;
   let images;
-  if (Array.isArray(raw)) images = [...raw];
-  else if (typeof raw === "string") images = [raw];
+  if (Array.isArray(raw)) {
+    images = raw.map((entry) => {
+      const url = entryUrl(entry);
+      if (url == null) throw new Error("images must be data URL strings or objects with a url");
+      return url;
+    });
+  } else if (typeof raw === "string") images = [raw];
   else if (raw != null) {
     throw new Error("images must be a data URL string or an array of data URL strings");
   } else images = [];
 
   const single = body?.image;
   if (typeof single === "string") images.push(single);
-  else if (single != null) throw new Error("image must be a data URL string");
+  else if (single && typeof single === "object" && !Array.isArray(single) && typeof single.url === "string") {
+    images.push(single.url);
+  } else if (single != null) throw new Error("image must be a data URL string");
   return images;
+}
+
+const B64_DATA_URL_RE = /^data:[^;,]+;base64,/i;
+
+/** Detect the image mime from its base64 signature (default PNG). */
+function sniffImageMime(b64) {
+  let bytes;
+  try {
+    bytes = Buffer.from(String(b64).replace(B64_DATA_URL_RE, "").slice(0, 64), "base64");
+  } catch {
+    return "image/png";
+  }
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    return "image/png";
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (bytes.length >= 12 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP") {
+    return "image/webp";
+  }
+  return "image/png";
+}
+
+/**
+ * Clients read `data[0].url` first (the skill documents it as the default), so
+ * expose an inline `data:` URL next to the required `b64_json`. Google-hosted
+ * URLs are not portable, hence never a remote URL.
+ */
+function normalize(responseBody) {
+  const data = responseBody?.data;
+  if (!Array.isArray(data)) return responseBody;
+
+  let changed = false;
+  const next = data.map((item) => {
+    if (!item || typeof item !== "object" || typeof item.b64_json !== "string" || item.url) return item;
+    changed = true;
+    const url = B64_DATA_URL_RE.test(item.b64_json)
+      ? item.b64_json
+      : `data:${sniffImageMime(item.b64_json)};base64,${item.b64_json}`;
+    return { ...item, url };
+  });
+
+  return changed ? { ...responseBody, data: next } : responseBody;
 }
 
 function assertDataUrls(images) {
@@ -85,6 +145,7 @@ export default {
     }
   },
 
-  // Container already returns the OpenAI shape; keep url/other fields for debug.
-  normalize: (responseBody) => responseBody,
+  // Container already returns the OpenAI shape; add the `data:` URL clients read
+  // and keep url/b64_json/other fields.
+  normalize,
 };
