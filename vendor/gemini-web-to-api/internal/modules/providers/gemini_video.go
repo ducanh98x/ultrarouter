@@ -574,44 +574,66 @@ func (c *Client) downloadGeneratedVideo(ctx context.Context, rawURL, cookieHeade
 	if !trustedMediaURL(rawURL) {
 		return nil, fmt.Errorf("refusing generated-video download from untrusted host")
 	}
-	client := generatedImageHTTPClient(cookieHeader)
-	client.Timeout = generatedVideoDownloadTime
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	request.Header.Set("User-Agent", DefaultHeaders["User-Agent"])
-	request.Header.Set("Referer", "https://gemini.google.com/")
-	if cookieHeader != "" {
-		request.Header.Set("Cookie", cookieHeader)
-	}
-	response, err := client.Do(request)
-	if err != nil {
-		var requestErr *url.Error
-		if errors.As(err, &requestErr) {
-			err = requestErr.Err
+	// Google serves generated media through a signed chain: the entry URL
+	// answers 200 text/plain carrying the next signed URL until a hop returns
+	// the bytes, and each host only accepts the cookie set a browser would send
+	// (googleusercontent media hosts want OSID/__Secure-OSID, not the full jar).
+	// The legacy single GET with the full cookie header gets 403 here.
+	mainSet, osidSet := splitScopedCookies(cookieHeader)
+	targetURL := rawURL
+	for hop := 0; hop < 8; hop++ {
+		if !trustedMediaURL(targetURL) {
+			return nil, fmt.Errorf("refusing generated-video redirect to an untrusted host")
 		}
-		return nil, err
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		request.Header.Set("User-Agent", DefaultHeaders["User-Agent"])
+		request.Header.Set("Referer", "https://gemini.google.com/")
+		scoped := scopedCookieForHost(request.URL.Hostname(), mainSet, osidSet)
+		if scoped != "" {
+			request.Header.Set("Cookie", scoped)
+		}
+		client := generatedImageHTTPClient(scoped)
+		client.Timeout = generatedVideoDownloadTime
+		response, err := client.Do(request)
+		if err != nil {
+			var requestErr *url.Error
+			if errors.As(err, &requestErr) {
+				err = requestErr.Err
+			}
+			return nil, err
+		}
+		body, readErr := io.ReadAll(io.LimitReader(response.Body, maxGeneratedVideoBytes+1))
+		contentType := response.Header.Get("Content-Type")
+		response.Body.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
+		if response.StatusCode == http.StatusOK && (strings.HasPrefix(contentType, "video/") || isMP4(body)) {
+			if len(body) > maxGeneratedVideoBytes {
+				return nil, fmt.Errorf("generated video exceeds %d byte limit", maxGeneratedVideoBytes)
+			}
+			if !isMP4(body) {
+				return nil, fmt.Errorf("downloaded data is not an MP4 video (%s)", contentType)
+			}
+			return body, nil
+		}
+		if response.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("download hop %d returned HTTP %d", hop, response.StatusCode)
+		}
+		if strings.HasPrefix(contentType, "text/") || strings.Contains(contentType, "json") {
+			next := nextURLRegex.FindSubmatch(body)
+			if next == nil {
+				return nil, fmt.Errorf("download hop %d carries no next URL (%s)", hop, contentType)
+			}
+			targetURL = string(next[1])
+			continue
+		}
+		return nil, fmt.Errorf("download hop %d returned %s instead of a video", hop, contentType)
 	}
-	defer response.Body.Close()
-	contentType := response.Header.Get("Content-Type")
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("download returned HTTP %d", response.StatusCode)
-	}
-	if strings.HasPrefix(contentType, "text/") || strings.Contains(contentType, "json") {
-		return nil, fmt.Errorf("download returned %s instead of a video", contentType)
-	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxGeneratedVideoBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(body) > maxGeneratedVideoBytes {
-		return nil, fmt.Errorf("generated video exceeds %d byte limit", maxGeneratedVideoBytes)
-	}
-	if !isMP4(body) {
-		return nil, fmt.Errorf("downloaded data is not an MP4 video (%s)", contentType)
-	}
-	return body, nil
+	return nil, fmt.Errorf("generated-video download chain exceeded 8 hops")
 }
 
 // withAuthUser selects the Google multi-login account that owns the video;
@@ -1025,3 +1047,4 @@ func (s *videoJobStore) pruneLocked(now time.Time) {
 		delete(s.jobs, oldestID)
 	}
 }
+
