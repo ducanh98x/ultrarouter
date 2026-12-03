@@ -419,6 +419,21 @@ model lock vẫn dùng lại.
    - Vendor/container: Go test cho field mới + `go build ./...` nếu sửa vendor.
    - Manual: 1 text-only + 1 có ảnh tham chiếu thật (so hash/nội dung); video kiểm tra `ffprobe` đọc được MP4.
 
+6. **Contract với client (skills)**
+   - Video async phải giữ đúng shape tài liệu: create trả `request_id`; poll trả `status: pending|done|failed`
+     và chỉ khi `done` mới có `video.url`; lỗi có `error{code,message}`. Không trả URL tương đối ở trạng thái chưa xong.
+   - Image trả `b64_json` **và** `url` dạng `data:<mime>;base64,...`; nhận `image`/`images[]` dạng string hoặc `{url}`.
+   - `/v1/models/info` phải khai báo `capabilities` (ít nhất `vision`) + limits/thinking levels, nếu không agent
+     sẽ coi model là text-only và từ chối `read_image`.
+   - Nếu upstream chỉ nhận vài giá trị (ví dụ video `16:9`/`9:16`), adapter phải chuẩn hoá trước khi gửi
+     (ratio tường minh thắng `size`, 4:5 → 9:16, 1:1 → 16:9) và trả 400 rõ cho giá trị không parse được.
+
+7. **Container image mặc định**
+   - Nếu provider chạy container local và cần patch vendor, default image phải build từ repo
+     (`ultrarouter/<name>:latest`), không trỏ registry upstream thiếu fix.
+   - Nút "Build from source" phải tag đúng default; thiếu tag local thì báo build trước, không pull registry.
+   - Settings cũ còn tag upstream phải migrate khi đọc.
+
 ---
 
 ## 9. UI/UX — dùng lại template

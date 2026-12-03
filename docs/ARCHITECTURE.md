@@ -518,6 +518,12 @@ flowchart LR
 
 The adapters live in `open-sse/handlers/imageProviders/gemini-web-api.js` and `open-sse/handlers/videoProviders/gemini-web-api.js`; `imageGenerationCore.js`/`videoCore.js` perform the HTTP call. Image bodies accept `images` (array or single string) plus a single `image` string; JSON video bodies are forwarded byte-identical unless a single `image`/string `images` needs promoting to the container's `images` array. OpenAI SDK multipart creates are parsed only to read `model` and the form fields: for `gemini-web-api` they are rebuilt as JSON with file parts converted to `data:` URLs, while every other provider still receives the original bytes untouched.
 
+### Pool gate, ratios and errors
+
+- **Build gate:** media requests only run on containers that advertise `capabilities.inputImages` (the patched build). An unpatched instance is skipped for that request, not locked; an all-unpatched pool returns `400` with the rebuild message; a pool whose build cannot be verified returns retryable `503`. Real provider errors (500/429) outrank the capability verdict.
+- **Ratios:** the container accepts only `16:9` / `9:16` and `size` `1280x720` / `720x1280`. The adapter normalizes: an explicit `aspect_ratio` wins over `size`, portrait ratios (4:5, 3:4, 2:3, 9:16) map to `9:16`, the rest (1:1, 4:3, 16:9, 3:2) map to `16:9`, and a non-`W:H` ratio returns `400`.
+- **Model info:** `/v1/models/info` publishes the same `capabilities` block as `/v1/models` (`vision`, `imageOutput`, `videoOutput`, `reasoning`, `tools`, limits) plus `context_length`, `max_completion_tokens` and `thinking_levels`.
+
 ### Public video job ids
 
 `gwa_<base64url(JSON)>` where the JSON is `{ "c": connectionId, "j": upstreamId }`. Decoding requires the exact canonical form (regex + re-encode check) and a UUID connection id plus a bare upstream id, so a raw container id or a tampered id can never reach the loopback container. Create and poll both return the id; the response also sets `x-ur-connection-id` for clients that prefer the header contract. Jobs are account-bound: polling does not rotate accounts, and `GET /content` fetches directly from the connection encoded in the id.

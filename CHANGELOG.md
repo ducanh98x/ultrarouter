@@ -1,3 +1,20 @@
+# v0.7.0 (2026-12-03) — UltraRouter
+
+## Features
+- **Gemini Web API media**: generate images and videos through the existing account pool — text-to-image, image-to-image (reference images), text-to-video and image-to-video. Media uses the same model ids as chat (`gwa/gemini-auto`, `gwa/gemini-everyday-help`, …); no separate model list to remember.
+- **Gemini Web API video jobs**: async create/poll/download with the same contract as xAI (`request_id`, `status: pending|done|failed`, `video.url`). The public id encodes the account, so poll/download work without `x-connection-id`; MP4s are proxied through `GET /v1/videos/{id}/content`.
+- **Gemini Web API image responses**: return `b64_json` plus a `data:image/...` `url`, accept `image`/`images[]` as strings or `{ url }` objects, and publish `capabilities` (vision, image output, video output, context/output limits, thinking levels) in `/v1/models/info` so agents can use `read_image`.
+- **Gemini Web API default image**: new instances default to `ultrarouter/gemini-web-to-api:latest`, built from this repo's `vendor/gemini-web-to-api`; "Build from source" tags that default, a missing local tag returns a build-first error instead of pulling a registry image, and old settings that still pin the upstream GHCR tag migrate on read.
+- **Skills**: `ultrarouter-image`, `ultrarouter-video` and the entry skill now document the Gemini Web API media contract, ratio mapping, reference images and pool-build behavior.
+
+## Fixes
+- **Gemini Web API media routing**: only route image/video work to containers running the patched build (the one advertising `capabilities.inputImages`). Old instances are skipped per request; an all-old pool returns a clear rebuild 400, an unverifiable pool returns retryable 503, and real provider errors outrank the capability verdict.
+- **Gemini Web API video ratios**: normalize `aspect_ratio`/`size` to the container's `16:9`/`9:16` (portrait ratios such as 4:5 map to 9:16, 1:1 maps to 16:9); invalid non-`W:H` text returns 400 instead of an upstream error.
+- **Gemini Web API video ids**: accept the container's real `video_<hex>` ids, so poll and content no longer 404.
+- **Gemini Web API generated media downloads**: pull generated images and videos through Google's signed redirect chain with host-scoped cookies, fixing the `download_failed`/HTTP 403 failures.
+- **Gemini Web API reference images**: the vendored container accepts `images` data URLs for image and video generation (max 4, ≤10 MiB each).
+- **Gemini Web API errors**: provider errors are no longer masked by capability messages, and media requests skip outdated containers instead of failing intermittently.
+
 # v0.6.0 (2026-12-01) — UltraRouter
 
 ## Breaking
