@@ -429,10 +429,12 @@ model lock vẫn dùng lại.
      (ratio tường minh thắng `size`, 4:5 → 9:16, 1:1 → 16:9) và trả 400 rõ cho giá trị không parse được.
 
 7. **Container image mặc định**
-   - Nếu provider chạy container local và cần patch vendor, default image phải build từ repo
-     (`ultrarouter/<name>:latest`), không trỏ registry upstream thiếu fix.
-   - Nút "Build from source" phải tag đúng default; thiếu tag local thì báo build trước, không pull registry.
-   - Settings cũ còn tag upstream phải migrate khi đọc.
+   - Nếu provider chạy container local và cần patch vendor, default image phải là bản publish từ repo
+     (ví dụ `ghcr.io/<owner>/<name>:latest`) và UI/API pull bình thường.
+   - Build từ source là tuỳ chọn/offline: tag local (`ultrarouter/<name>:latest`) chỉ dùng khi người dùng
+     bấm Build; pull tag local phải trả 400 rõ ràng, thiếu tag local thì báo build trước.
+   - Resolver vendor phải thử env override, git checkout và layout CLI; settings cũ còn tag upstream
+     hoặc local default cũ phải migrate khi đọc.
 
 ---
 

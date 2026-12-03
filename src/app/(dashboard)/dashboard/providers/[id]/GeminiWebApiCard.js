@@ -7,6 +7,10 @@ import Input from "@/shared/components/Input";
 import Modal, { ConfirmModal } from "@/shared/components/Modal";
 import Toggle from "@/shared/components/Toggle";
 import { translate } from "@/i18n/runtime";
+import {
+  GEMINI_WEB_API_SOURCE_URL,
+  isGeminiWebApiLocalImage,
+} from "@/shared/constants/geminiWebApi.js";
 
 const STATE_TONE = {
   running: "bg-green-500",
@@ -467,6 +471,7 @@ export default function GeminiWebApiCard({
   const docker = status?.docker;
   const image = status?.image;
   const imageDefault = status?.config?.image || "";
+  const isLocalImage = isGeminiWebApiLocalImage(image?.ref || imageDefault);
   const poolName = (poolId) => (proxyPools || []).find((pool) => pool.id === poolId)?.name || "";
 
   return (
@@ -546,19 +551,29 @@ export default function GeminiWebApiCard({
           <span className="text-text-muted break-all">{image?.ref || imageDefault}</span>
           {image?.present ? (
             <span className="text-text-muted">{image.digest || translate("present")}</span>
-          ) : (
-            <Button size="xs" variant="secondary" onClick={handlePull} loading={busy === "pull"} disabled={!docker?.daemon}>
-              {translate("Pull image")}
+          ) : null}
+          {isLocalImage ? (
+            <Button size="xs" variant="secondary" onClick={handleBuild} loading={busy === "build"} disabled={!docker?.daemon}>
+              {translate("Rebuild image")}
             </Button>
-          )}
-          {image?.present && (
-            <Button size="xs" variant="ghost" onClick={handlePull} loading={busy === "pull"} disabled={!docker?.daemon}>
+          ) : (
+            <Button size="xs" variant={image?.present ? "ghost" : "secondary"} onClick={handlePull} loading={busy === "pull"} disabled={!docker?.daemon}>
               {translate("Update image")}
             </Button>
           )}
-          <Button size="xs" variant="ghost" onClick={handleBuild} loading={busy === "build"} disabled={!docker?.daemon}>
-            {translate("Build from source")}
-          </Button>
+          {!isLocalImage && (
+            <Button size="xs" variant="ghost" onClick={handleBuild} loading={busy === "build"} disabled={!docker?.daemon}>
+              {translate("Build from source")}
+            </Button>
+          )}
+          <a
+            className="text-brand-500 underline"
+            href={GEMINI_WEB_API_SOURCE_URL}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {translate("Source (this repo)")}
+          </a>
         </div>
 
         {docker?.error && !docker?.daemon && (

@@ -110,9 +110,9 @@ async function ensureDocker() {
 
 async function ensureImage(docker, image) {
   if (await docker.imagePresent(image)) return { pulled: false };
-  // The media build lives only locally (built from vendor/gemini-web-to-api).
-  // Pulling it would fail against a registry that does not host it, so stop
-  // with an actionable message instead.
+  // Local tags are opt-in source builds and are never published to a registry.
+  // Pulling one would fail, so stop with an actionable message instead. The
+  // default GHCR tag is a normal registry image and falls through to pull.
   if (isGeminiWebApiLocalImage(image)) {
     throw httpError(
       400,

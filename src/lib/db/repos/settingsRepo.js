@@ -3,6 +3,7 @@ import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 import {
   GEMINI_WEB_API_DEFAULT_IMAGE,
   GEMINI_WEB_API_LEGACY_IMAGE,
+  GEMINI_WEB_API_LOCAL_IMAGE,
 } from "@/shared/constants/geminiWebApi.js";
 
 const DEFAULT_MITM_ROUTER_BASE = "http://localhost:20128";
@@ -96,9 +97,13 @@ export function mergeWithDefaults(raw) {
     ...DEFAULT_SETTINGS.geminiWebApi,
     ...((raw || {}).geminiWebApi || {}),
   };
-  // The upstream GHCR image predates the media fixes; an install that never
-  // chose an image should move to the local source build.
-  if (merged.geminiWebApi.image === GEMINI_WEB_API_LEGACY_IMAGE) {
+  // The upstream GHCR image predates the media fixes and the short-lived local
+  // default was never published. Move both to the published GHCR build; any
+  // other explicitly pinned tag is left alone.
+  if (
+    merged.geminiWebApi.image === GEMINI_WEB_API_LEGACY_IMAGE ||
+    merged.geminiWebApi.image === GEMINI_WEB_API_LOCAL_IMAGE
+  ) {
     merged.geminiWebApi.image = GEMINI_WEB_API_DEFAULT_IMAGE;
   }
   for (const [key, defVal] of Object.entries(DEFAULT_SETTINGS)) {

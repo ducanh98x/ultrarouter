@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { apiError, readJson } from "@/lib/geminiWebApi/api";
 import { getDocker, readConfig } from "@/lib/geminiWebApi/instances";
+import { isGeminiWebApiLocalImage } from "@/shared/constants/geminiWebApi.js";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,17 @@ export async function POST(request) {
     const body = await readJson(request);
     const config = await readConfig();
     const image = String(body.image || config.image).trim();
+
+    if (isGeminiWebApiLocalImage(image)) {
+      return NextResponse.json(
+        {
+          error: `Image ${image} is a local build and cannot be pulled from a registry. Use Build from source.`,
+          image,
+        },
+        { status: 400 }
+      );
+    }
+
     const docker = getDocker();
     const status = await docker.detect();
     if (!status.cli) {

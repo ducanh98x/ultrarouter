@@ -1,6 +1,7 @@
-// The default Gemini Web API image must be the local build from
+// The default Gemini Web API image must be the published GHCR build of
 // vendor/gemini-web-to-api (it carries the media fixes), and installs that still
-// hold the old upstream tag must migrate on read.
+// hold the old upstream tag or the short-lived local default must migrate on
+// read.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -28,15 +29,24 @@ afterAll(() => {
 });
 
 describe("gemini-web-api default image", () => {
-  it("defaults to the local source build", () => {
+  it("defaults to the published GHCR build", () => {
     const settings = mergeWithDefaults({});
     expect(settings.geminiWebApi.image).toBe(constants.GEMINI_WEB_API_DEFAULT_IMAGE);
-    expect(settings.geminiWebApi.image.startsWith("ultrarouter/gemini-web-to-api")).toBe(true);
+    expect(settings.geminiWebApi.image).toBe(
+      "ghcr.io/ducanh98x/ultrarouter-gemini-web-to-api:latest"
+    );
   });
 
   it("migrates the legacy upstream GHCR tag", () => {
     const settings = mergeWithDefaults({
       geminiWebApi: { image: constants.GEMINI_WEB_API_LEGACY_IMAGE },
+    });
+    expect(settings.geminiWebApi.image).toBe(constants.GEMINI_WEB_API_DEFAULT_IMAGE);
+  });
+
+  it("migrates the short-lived local default tag", () => {
+    const settings = mergeWithDefaults({
+      geminiWebApi: { image: constants.GEMINI_WEB_API_LOCAL_IMAGE },
     });
     expect(settings.geminiWebApi.image).toBe(constants.GEMINI_WEB_API_DEFAULT_IMAGE);
   });
@@ -48,5 +58,16 @@ describe("gemini-web-api default image", () => {
     expect(settings.geminiWebApi.image).toBe("ultrarouter/gemini-web-to-api:e2e-media3");
     expect(settings.geminiWebApi.defaultRefreshInterval).toBe(1440);
     expect(settings.geminiWebApi.portRange).toEqual([41000, 41999]);
+  });
+
+  it("keeps a deliberately pinned published-registry tag", () => {
+    const settings = mergeWithDefaults({
+      geminiWebApi: {
+        image: "ghcr.io/ducanh98x/ultrarouter-gemini-web-to-api:sha-abc123",
+      },
+    });
+    expect(settings.geminiWebApi.image).toBe(
+      "ghcr.io/ducanh98x/ultrarouter-gemini-web-to-api:sha-abc123"
+    );
   });
 });
