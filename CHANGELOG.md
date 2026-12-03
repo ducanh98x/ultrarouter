@@ -1,3 +1,9 @@
+# Unreleased
+
+## Features
+- **Gemini Web API image**: the default is now the published GHCR build `ghcr.io/ducanh98x/ultrarouter-gemini-web-to-api:latest`, built multi-arch from `vendor/gemini-web-to-api` by GitHub Actions. Registry images use **Update image** (pull); local `ultrarouter/...` builds use **Rebuild image**, and the pull route returns 400 for local tags.
+- **Gemini Web API source builds**: **Build from source** is opt-in, resolves the vendor directory from `ULTRAROUTER_VENDOR_DIR` or a git checkout, prefills the local tag on the instance, and links to the repo source. Settings still migrate the legacy upstream tag and the old local default to the published image, leaving other pins untouched.
+
 # v0.7.0 (2026-12-03) — UltraRouter
 
 ## Features

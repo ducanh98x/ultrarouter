@@ -431,9 +431,10 @@ model lock vẫn dùng lại.
 7. **Container image mặc định**
    - Nếu provider chạy container local và cần patch vendor, default image phải là bản publish từ repo
      (ví dụ `ghcr.io/<owner>/<name>:latest`) và UI/API pull bình thường.
-   - Build từ source là tuỳ chọn/offline: tag local (`ultrarouter/<name>:latest`) chỉ dùng khi người dùng
-     bấm Build; pull tag local phải trả 400 rõ ràng, thiếu tag local thì báo build trước.
-   - Resolver vendor phải thử env override, git checkout và layout CLI; settings cũ còn tag upstream
+   - Build từ source là tuỳ chọn/offline: npm CLI không bundle `vendor/`, nên cần git checkout hoặc
+     `ULTRAROUTER_VENDOR_DIR`. Tag local (`ultrarouter/<name>:latest`) chỉ dùng khi người dùng bấm Build;
+     lưu tag prefill vào instance thì card mới hiện Rebuild; pull tag local phải trả 400 rõ ràng.
+   - Resolver vendor phải thử env override, git checkout và app root tuỳ chọn; settings cũ còn tag upstream
      hoặc local default cũ phải migrate khi đọc.
 
 ---

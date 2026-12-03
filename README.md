@@ -135,12 +135,12 @@ Each provider supports multiple connections. The pool strategy is configured glo
 
 Gemini Web API turns Gemini Web accounts into an OpenAI-compatible provider.
 
-1. The default image is the published GHCR build `ghcr.io/ducanh98x/ultrarouter-gemini-web-to-api:latest`, built from `vendor/gemini-web-to-api` with the media fixes. UltraRouter pulls it automatically when missing; use **Update image** to get the latest tag. Package page: <https://github.com/ducanh98x/ultrarouter/pkgs/container/ultrarouter-gemini-web-to-api>.
+1. The default image is the published GHCR build `ghcr.io/ducanh98x/ultrarouter-gemini-web-to-api:latest`, built from `vendor/gemini-web-to-api` with the media fixes. UltraRouter pulls it automatically when missing; use **Update image** to get the latest tag. Package page: <https://github.com/ducanh98x/ultrarouter/pkgs/container/ultrarouter-gemini-web-to-api> (a fresh package may start private — set it to **Public** once).
 2. In Gemini Web, open the tab that is signed in, then DevTools → Network → a `batchexecute?rpcids=otAQ7b` request → copy the complete `Cookie` header.
 3. Add an instance with that cookie. If the Gemini URL has `/u/N/`, set **Account slot** to `N`.
 4. UltraRouter creates one container per account on `127.0.0.1:<port>`, waits for the model catalog, and routes `gwa/<model>` to it.
 
-Building from source is optional and offline-only: it needs a git checkout (or `ULTRAROUTER_VENDOR_DIR` pointing at the vendored fork) and produces the local tag `ultrarouter/gemini-web-to-api:latest`. The card's **Build from source** / **Rebuild image** button calls that build; the local tag is never pulled from a registry.
+Building from source is optional and offline-only. The npm CLI does not bundle `vendor/`, so it needs a git checkout (or `ULTRAROUTER_VENDOR_DIR` pointing at the vendored fork). **Build from source** tags `ultrarouter/gemini-web-to-api:latest` and prefills that tag on the next instance edit; save the instance to pin it. After that the card shows **Rebuild image** for the local tag. Local tags are never pulled from a registry.
 
 Notes:
 
@@ -398,8 +398,8 @@ docker run -d --name ultrarouter -p 20128:20128 \
 ### Gemini Web API containers
 
 The default image is the published GHCR build
-`ghcr.io/ducanh98x/ultrarouter-gemini-web-to-api:latest`. It is public and
-carries the media fixes, so Docker/npm installs pull it automatically:
+`ghcr.io/ducanh98x/ultrarouter-gemini-web-to-api:latest`, so Docker/npm installs
+pull it automatically:
 
 1. Update UltraRouter itself (npm, source or Docker above).
 2. Dashboard → **Gemini Web API** → **Update image** pulls the latest published
@@ -410,16 +410,19 @@ carries the media fixes, so Docker/npm installs pull it automatically:
 4. Re-paste a fresh Gemini cookie at the same time. The container does not keep rotated cookies across a recreate.
 5. Run **Test** on each instance; all should report the four Gemini models.
 
-If you chose **Build from source**, instances stay pinned to the local tag
-`ultrarouter/gemini-web-to-api:latest`. After a `git pull`, click **Rebuild
-image** (or `POST /api/gemini-web-api/image/build`), then recreate the
-instances. Local tags are never pulled from a registry.
+Source build is opt-in. The npm CLI does not bundle `vendor/`, so it requires a
+git checkout or `ULTRAROUTER_VENDOR_DIR`. Click **Build from source** (or
+`POST /api/gemini-web-api/image/build`); it tags
+`ultrarouter/gemini-web-to-api:latest`, then open **Edit** on the instance and
+save the prefilled local tag. Once an instance uses a local tag the card shows
+**Rebuild image**. After a `git pull`, rebuild and recreate the instances. Local
+tags are never pulled from a registry.
 
 Package page:
 <https://github.com/ducanh98x/ultrarouter/pkgs/container/ultrarouter-gemini-web-to-api>.
-If a fresh publish starts private, set the package visibility to **Public** once
-in its settings. GitHub Actions publishes `latest` and `sha-<commit>` for
-`linux/amd64` and `linux/arm64` on every vendor or workflow change.
+A fresh GHCR package may start private; set its visibility to **Public** once in
+the package settings. GitHub Actions publishes `latest` and `sha-<commit>` for
+`linux/amd64` and `linux/arm64` on vendor or workflow changes to `master`.
 
 Media requests automatically skip containers running an old image. If every instance is old, the API returns a rebuild message instead of creating a job that would fail later.
 

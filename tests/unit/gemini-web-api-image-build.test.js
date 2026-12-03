@@ -70,17 +70,16 @@ describe("gemini-web-api build vendor resolver", () => {
     })).toBe("/custom/vendor");
   });
 
-  it("falls back to <cwd>/vendor then <cwd>/app/vendor", () => {
+  it("falls back to <cwd>/vendor when no override exists", () => {
     const cwd = path.join("/opt", "ultrarouter");
     const source = path.join(cwd, "vendor", "gemini-web-to-api");
-    const published = path.join(cwd, "app", "vendor", "gemini-web-to-api");
 
-    expect(geminiWebApiVendorDirCandidates({ env: {}, cwd })).toEqual([source, published]);
+    expect(geminiWebApiVendorDirCandidates({ env: {}, cwd })).toEqual([source]);
     expect(resolveVendorDir({
       env: {},
       cwd,
-      exists: (dir) => dir === published,
-    })).toBe(published);
+      exists: (dir) => dir === source,
+    })).toBe(source);
   });
 
   it("uses an optional app root and returns null when nothing exists", () => {

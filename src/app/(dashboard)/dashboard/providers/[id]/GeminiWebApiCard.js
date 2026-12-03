@@ -471,7 +471,9 @@ export default function GeminiWebApiCard({
   const docker = status?.docker;
   const image = status?.image;
   const imageDefault = status?.config?.image || "";
-  const isLocalImage = isGeminiWebApiLocalImage(image?.ref || imageDefault);
+  const isLocalImage =
+    isGeminiWebApiLocalImage(image?.ref || imageDefault) ||
+    instances.some((instance) => isGeminiWebApiLocalImage(instance.image));
   const poolName = (poolId) => (proxyPools || []).find((pool) => pool.id === poolId)?.name || "";
 
   return (

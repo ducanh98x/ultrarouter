@@ -200,8 +200,9 @@ How it works:
 
 - Each instance publishes `127.0.0.1:<port>`. ultrarouter calls that local endpoint directly and never sends the local call through the outbound proxy.
 - Optional proxy: select an HTTP proxy pool. It is passed to the container as `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY`. Relay pools (vercel/cloudflare/deno/netlify) are not supported because the container needs a TCP proxy.
-- Image: `ghcr.io/ntthanh2603/gemini-web-to-api:latest`. ultrarouter pulls only when the image is missing; **Update image** is manual and does not restart running instances.
+- Image: the default is the published GHCR build `ghcr.io/ducanh98x/ultrarouter-gemini-web-to-api:latest` (media fixes included). UltraRouter pulls it only when the image is missing; **Update image** pulls the latest tag manually and does not restart running instances.
+- Build from source (opt-in): the npm CLI does not bundle `vendor/`, so this needs a git checkout or `ULTRAROUTER_VENDOR_DIR` pointing at `vendor/gemini-web-to-api`. **Build from source** tags `ultrarouter/gemini-web-to-api:latest` and prefills it on the next instance edit; save the instance to pin the local tag. After that the card shows **Rebuild image**. Local tags are never pulled from a registry.
+- Rebuild from the vendored fork without the dashboard: `node scripts/build-gemini-web-api-image.mjs` (add `--tag ultrarouter/gemini-web-to-api:latest` if you want the card's local tag), then set the tag on the instance and recreate it.
 - Cookie: paste the full Cookie header from a `gemini.google.com` `batchexecute?rpcids=` request. The container refreshes `__Secure-1PSIDTS` itself using `GEMINI_REFRESH_INTERVAL` (minimum 10 minutes, default 1440). ultrarouter does not run a cookie cron.
-- Rebuild from the vendored fork: `node scripts/build-gemini-web-api-image.mjs`, then set the printed tag on the card and recreate the instances.
 - Smoke test: `node scripts/test-gemini-web-api-smoke.mjs --cookie-file <path> [--proxy <url>]`.
 - No model fallback: a failed request falls back to another account/container; model fallback belongs to combos.

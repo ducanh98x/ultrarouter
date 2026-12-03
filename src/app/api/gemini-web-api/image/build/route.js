@@ -15,8 +15,10 @@ export const dynamic = "force-dynamic";
  * Candidate source directories, in resolution order:
  * 1. ULTRAROUTER_VENDOR_DIR (explicit override, e.g. an unpacked checkout)
  * 2. <cwd>/vendor/gemini-web-to-api (git checkout / source install)
- * 3. <cwd>/app/vendor/gemini-web-to-api (published CLI layout)
- * 4. <appRoot>/vendor/gemini-web-to-api (optional caller-provided root)
+ * 3. <appRoot>/vendor/gemini-web-to-api (optional caller-provided root)
+ *
+ * The npm CLI does not bundle vendor/, so a source build needs a checkout or
+ * the environment override.
  */
 export function geminiWebApiVendorDirCandidates({
   env = process.env,
@@ -31,7 +33,6 @@ export function geminiWebApiVendorDirCandidates({
 
   add(env.ULTRAROUTER_VENDOR_DIR);
   add(path.join(cwd, GEMINI_WEB_API_VENDOR_DIR));
-  add(path.join(cwd, "app", GEMINI_WEB_API_VENDOR_DIR));
   if (appRoot) add(path.join(appRoot, GEMINI_WEB_API_VENDOR_DIR));
 
   return candidates;
