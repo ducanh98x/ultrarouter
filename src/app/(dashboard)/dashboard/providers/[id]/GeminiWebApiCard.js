@@ -471,9 +471,10 @@ export default function GeminiWebApiCard({
   const docker = status?.docker;
   const image = status?.image;
   const imageDefault = status?.config?.image || "";
-  const isLocalImage =
-    isGeminiWebApiLocalImage(image?.ref || imageDefault) ||
-    instances.some((instance) => isGeminiWebApiLocalImage(instance.image));
+  // The header action applies to the provider's default image. Mixed pools may
+  // pin some instances to a local build; that is handled per instance, not by
+  // flipping the whole card to Rebuild.
+  const isLocalImage = isGeminiWebApiLocalImage(image?.ref || imageDefault);
   const poolName = (poolId) => (proxyPools || []).find((pool) => pool.id === poolId)?.name || "";
 
   return (

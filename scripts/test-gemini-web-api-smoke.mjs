@@ -25,7 +25,7 @@ function has(name) {
   return argv.includes(name);
 }
 
-const image = arg("--image", "ghcr.io/ntthanh2603/gemini-web-to-api:latest");
+const image = arg("--image", "ghcr.io/ducanh98x/ultrarouter-gemini-web-to-api:latest");
 const proxy = arg("--proxy", "");
 const authUser = arg("--auth-user", "");
 const model = arg("--model", "gemini-auto");
@@ -240,3 +240,4 @@ try {
 const failed = results.filter((result) => !result.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
 process.exit(failed.length ? 1 : 0);
+

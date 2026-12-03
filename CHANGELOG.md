@@ -1,4 +1,4 @@
-# Unreleased
+# v0.7.1 (2026-12-03) — UltraRouter
 
 ## Features
 - **Gemini Web API image**: the default is now the published GHCR build `ghcr.io/ducanh98x/ultrarouter-gemini-web-to-api:latest`, built multi-arch from `vendor/gemini-web-to-api` by GitHub Actions. Registry images use **Update image** (pull); local `ultrarouter/...` builds use **Rebuild image**, and the pull route returns 400 for local tags.
