@@ -355,6 +355,7 @@ export async function handleVideoCreate(request, action) {
   let mediaCapabilitySkips = 0;
   let sawUnverifiedMedia = false;
   let allMediaCapabilitySkipsUnpatched = true;
+  let mediaCapabilityAttempts = 0;
 
   while (true) {
     const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { preferredConnectionId });
@@ -365,6 +366,7 @@ export async function handleVideoCreate(request, action) {
         sawUnverified: sawUnverifiedMedia,
         allUnpatched: allMediaCapabilitySkipsUnpatched,
         rateLimited: Boolean(credentials?.allRateLimited),
+        attempted: mediaCapabilityAttempts,
       });
       if (capabilityExhaustion) {
         return errorResponse(capabilityExhaustion.status, capabilityExhaustion.error);
@@ -399,6 +401,9 @@ export async function handleVideoCreate(request, action) {
         if (mediaGate.outcome !== "unpatched") allMediaCapabilitySkipsUnpatched = false;
         continue;
       }
+      // A patched container was selected: its failure is a provider failure,
+      // not a capability verdict on the pool.
+      mediaCapabilityAttempts += 1;
     }
 
     const result = await handleVideoProxyCore({

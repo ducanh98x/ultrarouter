@@ -124,6 +124,7 @@ async function handleSingleModelImage(body, modelStr, { wantsStream, binaryOutpu
   let mediaCapabilitySkips = 0;
   let sawUnverifiedMedia = false;
   let allMediaCapabilitySkipsUnpatched = true;
+  let mediaCapabilityAttempts = 0;
 
   while (true) {
     const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { preferredConnectionId });
@@ -134,6 +135,7 @@ async function handleSingleModelImage(body, modelStr, { wantsStream, binaryOutpu
         sawUnverified: sawUnverifiedMedia,
         allUnpatched: allMediaCapabilitySkipsUnpatched,
         rateLimited: Boolean(credentials?.allRateLimited),
+        attempted: mediaCapabilityAttempts,
       });
       if (capabilityExhaustion) {
         return errorResponse(capabilityExhaustion.status, capabilityExhaustion.error);
@@ -178,6 +180,9 @@ async function handleSingleModelImage(body, modelStr, { wantsStream, binaryOutpu
         if (mediaGate.outcome !== "unpatched") allMediaCapabilitySkipsUnpatched = false;
         continue;
       }
+      // A patched container was selected: its failure is a provider failure,
+      // not a capability verdict on the pool.
+      mediaCapabilityAttempts += 1;
     }
 
     const result = await handleImageGenerationCore({

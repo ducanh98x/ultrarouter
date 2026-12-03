@@ -55,9 +55,17 @@ export async function checkGeminiWebMediaCapable(provider, credentials) {
  * definitively unpatched. One unverified skip (probe failure, timeout, missing
  * URL) — or a rate-limited account still in the pool — means the pool's build
  * is not established, so the caller gets a retryable 503 instead.
+ *
+ * `attempted` is the number of capable connections that actually reached the
+ * core. Once one was attempted the pool did have a patched container, so the
+ * capability gate is not the failure: return null and let the handler surface
+ * the provider's own error/status (lastError/lastStatus/allRateLimited).
  */
-export function resolveMediaCapabilityExhaustion(provider, { skipped, sawUnverified, allUnpatched, rateLimited } = {}) {
-  if (!skipped) return null;
+export function resolveMediaCapabilityExhaustion(
+  provider,
+  { skipped, sawUnverified, allUnpatched, rateLimited, attempted = 0 } = {}
+) {
+  if (!skipped || attempted > 0) return null;
   if (!rateLimited && !sawUnverified && allUnpatched) {
     return { status: 400, error: `[${provider}] ${NO_MEDIA_CAPABLE_CONTAINER_MESSAGE}` };
   }

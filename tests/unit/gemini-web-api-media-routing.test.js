@@ -108,6 +108,14 @@ function startContainer({ inputImages, healthStatus = 200 } = {}) {
 const NO_URL_ID = "33333333-3333-4333-8333-333333333333";
 const UNVERIFIED_ID = "44444444-4444-4444-8444-444444444444";
 const UNVERIFIED_MESSAGE_RE = /media capability could not be verified/;
+const PROVIDER_ERROR = "[500]: provider returned no generated images";
+
+const providerFailure = () => ({
+  success: false,
+  status: 500,
+  error: PROVIDER_ERROR,
+  response: Response.json({ error: { message: PROVIDER_ERROR } }, { status: 500 }),
+});
 
 const connection = (connectionId, baseUrl, provider = "gemini-web-api") => ({
   connectionId,
@@ -253,6 +261,31 @@ describe("gemini-web-api media routing gate — image", () => {
     expect((await res.json()).error.message).toMatch(UNVERIFIED_MESSAGE_RE);
     expect(mocks.imageCore).not.toHaveBeenCalled();
   });
+
+  it("returns the provider error from [old, capable-500], not the capability 503", async () => {
+    await withContainers(async ({ old, patched }) => {
+      mocks.connections = [connection(OLD_ID, old.origin), connection(PATCHED_ID, patched.origin)];
+      mocks.imageCore.mockResolvedValue(providerFailure());
+
+      const res = await handleImageGeneration(imageRequest());
+
+      expect(res.status).toBe(500);
+      expect((await res.json()).error.message).toBe(PROVIDER_ERROR);
+      expect(mocks.imageCore).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("returns the provider error when the only capable account fails", async () => {
+    await withContainers(async ({ patched }) => {
+      mocks.connections = [connection(PATCHED_ID, patched.origin)];
+      mocks.imageCore.mockResolvedValue(providerFailure());
+
+      const res = await handleImageGeneration(imageRequest());
+
+      expect(res.status).toBe(500);
+      expect((await res.json()).error.message).toBe(PROVIDER_ERROR);
+    });
+  });
 });
 
 describe("gemini-web-api media routing gate — video create", () => {
@@ -332,6 +365,31 @@ describe("gemini-web-api media routing gate — video create", () => {
       expect(res.status).toBe(503);
       expect((await res.json()).error.message).toMatch(UNVERIFIED_MESSAGE_RE);
       expect(mocks.videoCore).not.toHaveBeenCalled();
+    });
+  });
+
+  it("returns the provider error from [old, capable-500], not the capability 503", async () => {
+    await withContainers(async ({ old, patched }) => {
+      mocks.connections = [connection(OLD_ID, old.origin), connection(PATCHED_ID, patched.origin)];
+      mocks.videoCore.mockResolvedValue(providerFailure());
+
+      const res = await handleVideoCreate(videoRequest(), "generations");
+
+      expect(res.status).toBe(500);
+      expect((await res.json()).error.message).toBe(PROVIDER_ERROR);
+      expect(mocks.videoCore).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("returns the provider error when the only capable account fails", async () => {
+    await withContainers(async ({ patched }) => {
+      mocks.connections = [connection(PATCHED_ID, patched.origin)];
+      mocks.videoCore.mockResolvedValue(providerFailure());
+
+      const res = await handleVideoCreate(videoRequest(), "generations");
+
+      expect(res.status).toBe(500);
+      expect((await res.json()).error.message).toBe(PROVIDER_ERROR);
     });
   });
 });
