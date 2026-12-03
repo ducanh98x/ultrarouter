@@ -154,6 +154,89 @@ describe("gemini-web-api video adapter registration", () => {
   });
 });
 
+describe("gemini-web-api video aspect/size normalization", () => {
+  const build = (body) => {
+    const plan = adapter.buildRequest({
+      requestId: null,
+      rawBody: JSON.stringify(body),
+      contentType: "application/json",
+      credentials: creds,
+    });
+    return JSON.parse(plan.body);
+  };
+
+  it("maps a 4:5 request to portrait 9:16 + 720x1280", () => {
+    expect(build({ prompt: "cat", aspect_ratio: "4:5" })).toEqual({
+      prompt: "cat",
+      aspect_ratio: "9:16",
+      size: "720x1280",
+    });
+  });
+
+  it("maps 1:1 to landscape 16:9 + 1280x720", () => {
+    expect(build({ prompt: "cat", aspect_ratio: "1:1" })).toEqual({
+      prompt: "cat",
+      aspect_ratio: "16:9",
+      size: "1280x720",
+    });
+  });
+
+  it("keeps an explicitly supported 16:9 + 1280x720 request", () => {
+    expect(build({ prompt: "cat", aspect_ratio: "16:9", size: "1280x720" })).toEqual({
+      prompt: "cat",
+      aspect_ratio: "16:9",
+      size: "1280x720",
+    });
+  });
+
+  it("lets the explicit ratio win over a conflicting size (4:5 + 1280x720)", () => {
+    expect(build({ prompt: "cat", aspect_ratio: "4:5", size: "1280x720" })).toEqual({
+      prompt: "cat",
+      aspect_ratio: "9:16",
+      size: "720x1280",
+    });
+  });
+
+  it("derives orientation from size when only size is present", () => {
+    expect(build({ prompt: "cat", size: "1080x1920" })).toEqual({
+      prompt: "cat",
+      aspect_ratio: "9:16",
+      size: "720x1280",
+    });
+  });
+
+  it("defaults size-only landscape to 16:9 + 1280x720", () => {
+    expect(build({ prompt: "cat", size: "1920x1080" })).toEqual({
+      prompt: "cat",
+      aspect_ratio: "16:9",
+      size: "1280x720",
+    });
+  });
+
+  it("leaves a body with neither field byte-identical", () => {
+    const rawBody = JSON.stringify({ prompt: "cat", model: "gemini-auto", seconds: 8 });
+    const plan = adapter.buildRequest({
+      requestId: null,
+      rawBody,
+      contentType: "application/json",
+      credentials: creds,
+    });
+    expect(plan.body).toBe(rawBody);
+  });
+
+  it("rejects a non-W:H aspect_ratio before forwarding", async () => {
+    await expect(
+      adapter.validate({ rawBody: JSON.stringify({ prompt: "cat", aspect_ratio: "wide" }), credentials: creds })
+    ).rejects.toThrow("aspect_ratio must be a width:height ratio");
+  });
+
+  it("does not probe the container for a ratio-only request", async () => {
+    await expect(
+      adapter.validate({ rawBody: JSON.stringify({ prompt: "cat", aspect_ratio: "4:5" }), credentials: creds })
+    ).resolves.toBeUndefined();
+  });
+});
+
 describe("gemini-web-api video reference images", () => {
   const validate = (rawBody, credentials = creds) => adapter.validate({ rawBody, credentials });
 

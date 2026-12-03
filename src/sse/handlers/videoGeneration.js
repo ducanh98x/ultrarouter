@@ -18,6 +18,7 @@ import { fetch as undiciFetch } from "undici";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
+import { checkGeminiWebMediaCapable } from "@/lib/geminiWebApi/mediaCapability.js";
 
 const GEMINI_WEB_API_PROVIDER = "gemini-web-api";
 
@@ -366,6 +367,24 @@ export async function handleVideoCreate(request, action) {
     }
 
     const refreshedCredentials = await checkAndRefreshToken(provider, credentials);
+
+    // Video creation and download only work on the patched media build (the
+    // same build that advertises `capabilities.inputImages`). Gate every gwa
+    // create — with or without a reference image — so round-robin never sends a
+    // job to an old container that later fails the download.
+    if (provider === GEMINI_WEB_API_PROVIDER) {
+      const mediaGate = await checkGeminiWebMediaCapable(provider, refreshedCredentials);
+      if (mediaGate) {
+        log.warn(
+          "VIDEO",
+          `[${provider}/${model || "video"}] skip connection ${credentials.connectionId.slice(0, 8)}: ${mediaGate.error}`
+        );
+        excludeConnectionIds.add(credentials.connectionId);
+        lastError = mediaGate.error;
+        lastStatus = mediaGate.status;
+        continue;
+      }
+    }
 
     const result = await handleVideoProxyCore({
       provider,

@@ -16,9 +16,12 @@ import { updateProviderCredentials, checkAndRefreshToken } from "../services/tok
 import { handleComboChat } from "open-sse/services/combo.js";
 import * as log from "../utils/logger.js";
 import { saveRequestUsage } from "@/lib/usageDb.js";
+import { checkGeminiWebMediaCapable } from "@/lib/geminiWebApi/mediaCapability.js";
 
 // Providers that don't require credentials (noAuth)
 const NO_AUTH_PROVIDERS = new Set(["sdwebui", "comfyui", "veoaifree-web"]);
+
+const GEMINI_WEB_API_PROVIDER = "gemini-web-api";
 
 function recordImageRequestUsage({ provider, model, connectionId, apiKey, endpoint, usage }) {
   if (!usage || typeof usage !== "object") return;
@@ -143,6 +146,23 @@ async function handleSingleModelImage(body, modelStr, { wantsStream, binaryOutpu
       lastError = lastError || "No account entitled to image generation (ChatGPT Free plans are not supported)";
       lastStatus = lastStatus || HTTP_STATUS.FORBIDDEN;
       continue;
+    }
+
+    // The patched media build is the only one whose image/video paths work;
+    // an old container would accept the job and then fail it (or drop the
+    // reference image), so skip it before the core creates anything upstream.
+    if (provider === GEMINI_WEB_API_PROVIDER) {
+      const mediaGate = await checkGeminiWebMediaCapable(provider, refreshedCredentials);
+      if (mediaGate) {
+        log.warn(
+          "IMAGE",
+          `[${provider}/${model}] skip connection ${credentials.connectionId.slice(0, 8)}: ${mediaGate.error}`
+        );
+        excludeConnectionIds.add(credentials.connectionId);
+        lastError = mediaGate.error;
+        lastStatus = mediaGate.status;
+        continue;
+      }
     }
 
     const result = await handleImageGenerationCore({

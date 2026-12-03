@@ -25,6 +25,55 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 // of the real contract, while `/`, `.`, uppercase and empty stay invalid.
 const UPSTREAM_ID_RE = /^[a-z0-9_]{1,64}$/;
 
+// The container only accepts these two orientations for video (it answers
+// "aspect ratio must be 16:9 or 9:16" otherwise), and `size` must agree.
+const ORIENTATIONS = {
+  landscape: { aspect_ratio: "16:9", size: "1280x720" },
+  portrait: { aspect_ratio: "9:16", size: "720x1280" },
+};
+
+function parseAspectRatio(value) {
+  if (typeof value !== "string") return null;
+  const match = /^\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\s*$/.exec(value);
+  if (!match) return null;
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  if (!(width > 0) || !(height > 0)) return null;
+  return { width, height };
+}
+
+function parseSize(value) {
+  if (typeof value !== "string") return null;
+  const match = /^\s*(\d+)\s*x\s*(\d+)\s*$/i.exec(value);
+  if (!match) return null;
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  if (!(width > 0) || !(height > 0)) return null;
+  return { width, height };
+}
+
+/**
+ * Pick the container's orientation from the request. An explicit `aspect_ratio`
+ * wins over a conflicting `size`; `1:1` and every other square/landscape ratio
+ * are landscape. A `W:H` string that cannot be parsed is a client error rather
+ * than something the container should reject with its generic message.
+ */
+function resolveOrientation(parsed) {
+  const ratio = parsed?.aspect_ratio;
+  if (ratio != null) {
+    const dimensions = parseAspectRatio(ratio);
+    if (!dimensions) {
+      throw new Error("aspect_ratio must be a width:height ratio such as 16:9 or 9:16");
+    }
+    return dimensions.height > dimensions.width ? "portrait" : "landscape";
+  }
+
+  const size = parseSize(parsed?.size);
+  if (size) return size.height > size.width ? "portrait" : "landscape";
+  return "landscape";
+}
+
+
 /** Connection base (`.../openai/v1`) → the video collection (`.../openai/v1/videos`). */
 function normalizeBaseUrl(value) {
   const raw = typeof value === "string" ? value.trim() : "";
@@ -123,27 +172,32 @@ function collectImages(parsed) {
 }
 
 /**
- * The container only reads `images`; promote a single `image` / string `images`
- * to that array and unwrap `{ url }` entries. An untouched body is returned
- * byte-identical (text-to-video, or an array of plain strings).
+ * Rewrite the JSON body for the container: only `16:9`/`9:16` with the matching
+ * `1280x720`/`720x1280` size may reach it, and a single `image` is promoted to
+ * the `images` array it reads. An untouched body (no images, no ratio/size) is
+ * returned byte-identical.
  */
 function normalizeForwardBody(rawBody) {
   const parsed = parseRawBody(rawBody);
   if (!parsed) return rawBody;
 
+  const hasOrientation = parsed.aspect_ratio != null || parsed.size != null;
+  const oriented = hasOrientation
+    ? { ...parsed, ...ORIENTATIONS[resolveOrientation(parsed)] }
+    : parsed;
+
   const rawImages = parsed.images;
   const plainStringArray =
     Array.isArray(rawImages) && rawImages.every((entry) => typeof entry === "string");
-  const needsRewrite =
-    parsed.image != null ||
-    (rawImages != null && !plainStringArray);
+  const needsImageRewrite = parsed.image != null || (rawImages != null && !plainStringArray);
+  if (!hasOrientation && !needsImageRewrite) return rawBody;
 
-  if (!needsRewrite) return rawBody;
-
-  const images = collectImages(parsed);
-  const rest = { ...parsed };
-  delete rest.image;
-  return JSON.stringify({ ...rest, images });
+  const rest = { ...oriented };
+  if (needsImageRewrite) {
+    rest.images = collectImages(parsed);
+    delete rest.image;
+  }
+  return JSON.stringify(rest);
 }
 
 function assertDataUrls(images) {
@@ -161,7 +215,11 @@ export default {
   decodeJobId,
 
   async validate({ rawBody, credentials } = {}) {
-    const images = collectImages(parseRawBody(rawBody));
+    const parsed = parseRawBody(rawBody);
+    // Reject a non-W:H ratio here so the client gets a precise 400 instead of
+    // the container's generic "aspect ratio must be 16:9 or 9:16".
+    if (parsed && (parsed.aspect_ratio != null || parsed.size != null)) resolveOrientation(parsed);
+    const images = collectImages(parsed);
     if (!images.length) return;
     assertDataUrls(images);
     if (!(await checkInputImagesSupport(resolveVideoBase(credentials)))) {

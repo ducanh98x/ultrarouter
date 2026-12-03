@@ -85,3 +85,5 @@ Common fields above work everywhere. These add/override:
 | `runwayml` | `image` (ref) | `size` → ratio; async; video models exist |
 | `gemini-web-api` / `gwa` | `image`, `images[]` (data URLs, reference/edit); same model ids as chat | Returns `data[0].b64_json` plus a `data:` `url`; no remote image URLs |
 | `sdwebui`, `comfyui` | — | Localhost noAuth (`:7860` / `:8188`) |
+
+**Pool builds (gwa):** media requests only run on patched `gemini-web-api` containers (the build advertising `capabilities.inputImages`). Older instances are skipped automatically; if every instance in the pool is old the request fails with a rebuild message, so rebuild all instances from source (Build from source) and recreate them.

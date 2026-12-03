@@ -216,6 +216,16 @@ describe("gemini-web-api video routes", () => {
     expect(posted.headers.authorization).toBeUndefined();
   });
 
+  it("rejects a non-W:H aspect_ratio with a 400 before creating a job", async () => {
+    const res = await createVideo(
+      createRequest({ model: "gemini-web-api/gemini-auto", prompt: "cat", aspect_ratio: "wide" })
+    );
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.message).toContain("aspect_ratio must be a width:height ratio");
+    expect(postedVideo()).toBeUndefined();
+  });
+
   it("polls with the encoded id alone (no x-connection-id)", async () => {
     const createRes = await createVideo(createRequest());
     const created = await createRes.json();
