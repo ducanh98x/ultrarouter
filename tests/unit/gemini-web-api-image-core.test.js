@@ -23,6 +23,11 @@ beforeAll(async () => {
         res.end("container echoed SECRETCOOKIE123");
         return;
       }
+      if (lastRequest.body.prompt === "no-created") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ data: [{ b64_json: B64 }] }));
+        return;
+      }
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ created: 1700000000, data: [{ b64_json: B64, revised_prompt: "cat" }] }));
     });
@@ -61,6 +66,7 @@ describe("gemini-web-api image generation — core", () => {
     const payload = await result.response.json();
     expect(payload.created).toBe(1700000000);
     expect(payload.data[0].b64_json).toBe(B64);
+    expect(payload.data[0].url).toBe(`data:image/png;base64,${B64}`);
     expect(lastRequest.method).toBe("POST");
     expect(lastRequest.url).toBe("/openai/v1/images/generations");
     expect(lastRequest.body).toEqual({
@@ -71,6 +77,18 @@ describe("gemini-web-api image generation — core", () => {
       response_format: "b64_json",
     });
     expect(lastRequest.headers.authorization).toBeUndefined();
+  });
+
+  it("adds created and a data URL when the container omits created", async () => {
+    const before = Math.floor(Date.now() / 1000);
+    const result = await generate({ model: "gemini-auto", prompt: "no-created" });
+
+    expect(result.success).toBe(true);
+    const payload = await result.response.json();
+    expect(typeof payload.created).toBe("number");
+    expect(payload.created).toBeGreaterThanOrEqual(before);
+    expect(payload.data[0].b64_json).toBe(B64);
+    expect(payload.data[0].url).toBe(`data:image/png;base64,${B64}`);
   });
 
   it("calls the container with undici, not the app's global fetch", async () => {

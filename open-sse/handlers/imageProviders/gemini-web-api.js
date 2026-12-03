@@ -83,10 +83,22 @@ function sniffImageMime(b64) {
  * Clients read `data[0].url` first (the skill documents it as the default), so
  * expose an inline `data:` URL next to the required `b64_json`. Google-hosted
  * URLs are not portable, hence never a remote URL.
+ *
+ * `created` is always present because the image core only prefers the
+ * normalized body when it carries a `created` timestamp; without it the new
+ * `url` would be dropped.
  */
 function normalize(responseBody) {
-  const data = responseBody?.data;
-  if (!Array.isArray(data)) return responseBody;
+  if (!responseBody || typeof responseBody !== "object") return responseBody;
+
+  const created = Number.isFinite(responseBody.created)
+    ? responseBody.created
+    : Math.floor(Date.now() / 1000);
+  const data = responseBody.data;
+
+  if (!Array.isArray(data)) {
+    return responseBody.created === created ? responseBody : { ...responseBody, created };
+  }
 
   let changed = false;
   const next = data.map((item) => {
@@ -98,7 +110,9 @@ function normalize(responseBody) {
     return { ...item, url };
   });
 
-  return changed ? { ...responseBody, data: next } : responseBody;
+  return changed || responseBody.created !== created
+    ? { ...responseBody, created, data: next }
+    : responseBody;
 }
 
 function assertDataUrls(images) {

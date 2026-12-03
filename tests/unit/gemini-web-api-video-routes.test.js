@@ -206,6 +206,8 @@ describe("gemini-web-api video routes", () => {
     expect(body.id).toMatch(/^gwa_[A-Za-z0-9_-]+$/);
     expect(body.request_id).toBe(body.id);
     expect(body.status).toBe("pending");
+    expect(body.video).toBeUndefined();
+    expect(body.content_url).toBeUndefined();
     expect(decodeJobId(body.id)).toEqual({ connectionId: env.connectionId, upstreamId: UPSTREAM_ID });
     expect(res.headers.get("x-ur-connection-id")).toBe(env.connectionId);
 
@@ -244,6 +246,8 @@ describe("gemini-web-api video routes", () => {
     expect(body.id).toBe(id);
     expect(body.request_id).toBe(id);
     expect(body.error).toEqual({ message: "render failed" });
+    expect(body.video).toBeUndefined();
+    expect(body.content_url).toBeUndefined();
   });
 
   it("streams the container video bytes from the content route", async () => {

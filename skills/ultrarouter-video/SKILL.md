@@ -10,7 +10,7 @@ Requires `ULTRAROUTER_URL` (and `ULTRAROUTER_KEY` if auth enabled). See https://
 Two providers share the same async contract (submit → poll `request_id` → download `video.url`):
 
 - **xAI Grok Imagine** (`xai/grok-imagine-video`) — text-to-video, image-to-video, edits, extensions.
-- **Gemini Web API** (`gemini-web-api/...`) — text-to-video and image-to-video through the account's local container.
+- **Gemini Web API** (`gwa/...`) — text-to-video and image-to-video through the account's local container.
 
 ## xAI Grok Imagine
 
@@ -84,7 +84,7 @@ Submits, polls with progress, downloads to `video.mp4.part`, atomically renames 
 
 ## Gemini Web API (gwa)
 
-Connect a **Gemini Web API** account in the dashboard (one local container per Google account). Model ids are the same as chat, prefixed with the provider: `gemini-web-api/<model>` (e.g. `gemini-web-api/gemini-auto`).
+Connect a **Gemini Web API** account in the dashboard (one local container per Google account). Use the catalog id `gwa/<model>`, e.g. `gwa/gemini-auto` (same model suffix as chat).
 
 The async contract is identical:
 
@@ -92,7 +92,7 @@ The async contract is identical:
 curl -X POST "$ULTRAROUTER_URL/v1/videos/generations" \
   -H "Authorization: Bearer $ULTRAROUTER_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"model":"gemini-web-api/gemini-auto","prompt":"A cinematic tracking shot through a neon city at night"}'
+  -d '{"model":"gwa/gemini-auto","prompt":"A cinematic tracking shot through a neon city at night","size":"1280x720"}'
 # → {"request_id":"gwa_…","id":"gwa_…","status":"pending"}
 
 curl "$ULTRAROUTER_URL/v1/videos/gwa_…" \
@@ -103,7 +103,8 @@ curl "$ULTRAROUTER_URL/v1/videos/gwa_…" \
 ```
 
 - `request_id` and `id` are the same opaque `gwa_…` value on create and on every poll.
-- Download `video.url` on `done`: it streams the MP4 through UltraRouter (the container itself is loopback-only).
+- Download `video.url` on `done`: it streams the MP4 through UltraRouter (the container itself is loopback-only). Non-`done` responses carry no `video.url` or `content_url`.
 - **No `x-connection-id` is required for gwa polls** — the id encodes the owning connection. The header still applies to xAI jobs.
-- Reference images: `image: { "url": "data:image/png;base64,…" }` or `images: ["data:…", { "url": "data:…" }]`. Only base64 data URLs; remote image URLs are rejected with `400`. The container must advertise `capabilities.inputImages` (an old container fails with a rebuild hint instead of silently dropping the image).
-- Limits: **one running video job per account**, ~10 s clip, Gemini decides the final size/duration (there is no `size`/`resolution` contract here), and quota is per connected account.
+- Reference images: `image: { "url": "data:image/png;base64,…" }` or `images: ["data:…", { "url": "data:…" }]`. The router pre-checks the `data:` prefix; the container then enforces `image/*`, at most 4 images, and ≤10 MiB each. Remote image URLs are rejected with `400`, and the container must advertise `capabilities.inputImages` (an old container fails with a rebuild hint instead of silently dropping the image).
+- `size` accepts `1280x720` / `720x1280`; `aspect_ratio` sets orientation; `seconds` is accepted but ignored by Gemini Web.
+- Limits: **one running video job per account**, ~10 s clip (Gemini Web decides the exact length), and quota is per connected account.

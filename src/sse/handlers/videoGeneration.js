@@ -225,14 +225,30 @@ export function toCanonicalVideoResponse(json, { publicId, origin } = {}) {
   const body = { ...json, id: publicId, request_id: publicId };
   if (status !== undefined) body.status = status;
 
+  const existingVideo =
+    json.video && typeof json.video === "object" && !Array.isArray(json.video)
+      ? { ...json.video }
+      : null;
+
   if (status === "done") {
     const seconds = Number(json.seconds);
     const base = typeof origin === "string" ? origin.replace(/\/+$/, "") : "";
     body.video = {
-      ...(json.video && typeof json.video === "object" ? json.video : {}),
+      ...(existingVideo || {}),
       url: `${base}/v1/videos/${publicId}/content`,
       ...(Number.isFinite(seconds) ? { duration: seconds } : {}),
     };
+  } else {
+    // A poll that is not done cannot be downloaded: never expose the adapter's
+    // relative content URL to a client that may read it without checking status.
+    delete body.content_url;
+    if (existingVideo) {
+      delete existingVideo.url;
+      if (Object.keys(existingVideo).length) body.video = existingVideo;
+      else delete body.video;
+    } else {
+      delete body.video;
+    }
   }
 
   if (status === "failed") {
