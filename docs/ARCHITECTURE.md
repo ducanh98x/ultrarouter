@@ -494,19 +494,6 @@ The default image is the published GHCR build **`ghcr.io/ducanh98x/ultrarouter-g
 
 The published tag is a registry image: creating an instance pulls it when missing, and the card's **Update image** action pulls the latest tag. Building from source is opt-in and offline-only. The npm CLI does not bundle `vendor/`, so it needs a git checkout or `ULTRAROUTER_VENDOR_DIR`. **Build from source** calls `POST /api/gemini-web-api/image/build`, which tags `ultrarouter/gemini-web-to-api:latest` and resolves the vendor directory in this order: `ULTRAROUTER_VENDOR_DIR`, `<cwd>/vendor/gemini-web-to-api`, then an optional caller-provided app root. If no candidate contains a `Dockerfile` it returns 400 with the paths checked and the source URL. The build tag is prefilled on the next instance edit; saving it pins that instance to the local image, after which the card shows **Rebuild image**. A missing local tag returns an actionable "build from source first" error instead of a pull, and the pull route rejects local tags with 400. After updating or rebuilding, recreate the instances to apply the image.
 
-### Cookie persistence
-
-Each instance mounts the named volume `ur-gwa-<connectionId>` (from `volumeNameFor`) at `/home/appuser/.cookies`; the mount target and volume name are stable, so a rebuilt or recreated container keeps the volume. The container writes the rotated Gemini session to `.cookies/pushed-session.json` and resumes it on restart while `GEMINI_COOKIES` is unchanged, so a saved session survives an image update or recreate and needs no fresh cookie. The volume is removed only when the instance is deleted or an orphan is cleaned up.
-
-Docker creates a named volume root-owned, which made that write fail with `Failed to save the live session ... permission denied`. Two layers handle it:
-
-- The vendor `Dockerfile` creates `/home/appuser/.cookies` as `appuser:appgroup` (100:101) before `USER appuser`, so a volume created from that image inherits the ownership.
-- `chownVolume()` in `src/lib/geminiWebApi/docker.js` runs a one-shot helper before create, recreate, start and restart:
-  `docker run --rm -u 0 --entrypoint /bin/sh -v <volume>:/target <image> -c "chown -R 100:101 /target && chmod 700 /target"`.
-  It repairs volumes created by an older image and only passes paths, never cookie values.
-
-The repair is fail-open: `repairVolumeOwnership()` in `instances.js` logs the helper's error and the container still starts, so a read-only or busy volume cannot block chat. A volume created by an older image has no saved session, so the first deploy of this fix still needs one fresh cookie; after that the session persists.
-
 
 ```mermaid
 flowchart LR

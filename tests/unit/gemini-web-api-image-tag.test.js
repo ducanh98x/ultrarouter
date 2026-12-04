@@ -34,7 +34,7 @@ vi.mock("@/lib/geminiWebApi/health", () => ({
   clearInputImagesCache: healthMocks.clearInputImagesCache,
 }));
 
-const { __setDockerForTests, createInstance, updateInstance } = await import(
+const { __setDockerForTests, updateInstance } = await import(
   "@/lib/geminiWebApi/instances"
 );
 
@@ -85,7 +85,6 @@ beforeEach(() => {
     imagePresent: vi.fn(async () => true),
     pull: vi.fn(async () => ({ ok: true })),
     runContainer: vi.fn(async () => ({ ok: true, stdout: "container-id" })),
-    chownVolume: vi.fn(async () => ({ ok: true, stdout: "", stderr: "" })),
     stopContainer: vi.fn(async () => ({ ok: true })),
     removeContainer: vi.fn(async () => ({ ok: true })),
     removeVolume: vi.fn(async () => ({ ok: true })),
@@ -166,75 +165,5 @@ describe("gemini-web-api instance image tag", () => {
 
     expect(docker.pull).not.toHaveBeenCalled();
     expect(docker.runContainer).not.toHaveBeenCalled();
-  });
-});
-
-// Docker creates a named volume root-owned, so the appuser inside the
-// container cannot write `.cookies/pushed-session.json` until the router
-// repairs ownership.
-describe("gemini-web-api cookie volume ownership", () => {
-  it("repairs the volume before the first container start", async () => {
-    mocks.getProviderConnections.mockResolvedValue([]);
-    mocks.createProviderConnection.mockImplementation(async (payload) => ({
-      id: "abcdef12-3456-7890",
-      provider: "gemini-web-api",
-      authType: "cookie",
-      name: payload.name,
-      apiKey: payload.apiKey,
-      isActive: true,
-      testStatus: "unknown",
-      providerSpecificData: { ...payload.providerSpecificData },
-    }));
-
-    await createInstance({ cookie: "__Secure-1PSID=abc; __Secure-1PSIDTS=def" });
-
-    expect(docker.chownVolume).toHaveBeenCalledWith("ur-gwa-abcdef123456", {
-      image: DEFAULT_IMAGE,
-    });
-    expect(docker.chownVolume.mock.invocationCallOrder[0]).toBeLessThan(
-      docker.runContainer.mock.invocationCallOrder[0]
-    );
-    expect(docker.runContainer.mock.calls[0][0]).toContain(
-      "ur-gwa-abcdef123456:/home/appuser/.cookies"
-    );
-  });
-
-  it("repairs the volume before recreating the container", async () => {
-    await updateInstance(connection.id, {
-      cookie: "__Secure-1PSID=abc2; __Secure-1PSIDTS=def2",
-    });
-
-    expect(docker.chownVolume).toHaveBeenCalledWith("ur-gwa-abcdef123456", {
-      image: DEFAULT_IMAGE,
-    });
-    expect(docker.chownVolume.mock.invocationCallOrder[0]).toBeLessThan(
-      docker.runContainer.mock.invocationCallOrder[0]
-    );
-    expect(docker.runContainer).toHaveBeenCalledTimes(1);
-  });
-
-  it("still starts the container when the ownership repair fails", async () => {
-    docker.chownVolume.mockResolvedValue({
-      ok: false,
-      stdout: "",
-      stderr: "read-only file system",
-    });
-
-    await expect(
-      updateInstance(connection.id, { refreshInterval: 30 })
-    ).resolves.toBeTruthy();
-
-    expect(docker.chownVolume).toHaveBeenCalledTimes(1);
-    expect(docker.runContainer).toHaveBeenCalledTimes(1);
-  });
-
-  it("still starts the container when the repair throws", async () => {
-    docker.chownVolume.mockRejectedValue(new Error("docker unavailable"));
-
-    await expect(
-      updateInstance(connection.id, { refreshInterval: 30 })
-    ).resolves.toBeTruthy();
-
-    expect(docker.runContainer).toHaveBeenCalledTimes(1);
   });
 });

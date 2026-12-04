@@ -145,7 +145,6 @@ Building from source is optional and offline-only. The npm CLI does not bundle `
 Notes:
 
 - Chat, image and video share the same model ids (`gwa/gemini-auto`, `gwa/gemini-everyday-help`, …).
-- The rotated Gemini session is saved in the instance's named volume at `.cookies/pushed-session.json`, so a rebuilt/recreated container resumes it instead of asking for a new cookie. Recreate keeps the volume; only deleting the instance removes it.
 - Image generation accepts `image` / `images[]` reference images as base64 data URLs; video generation accepts the same shape for image-to-video.
 - The container accepts video `aspect_ratio` `16:9` or `9:16`; UltraRouter maps other ratios by orientation (for example `4:5` → `9:16`, `1:1` → `16:9`).
 - Media requests only run on containers that advertise `capabilities.inputImages`. Rebuild every instance after updating the image; old containers are skipped.
@@ -408,12 +407,7 @@ pull it automatically:
    `ghcr.io/ducanh98x/ultrarouter-gemini-web-to-api:latest`).
 3. Edit each instance and show/save the image, or click an explicit recreate
    action, so the container restarts on the new image.
-4. No cookie re-paste is needed for a volume that already holds a session: the
-   container writes the rotated session to `.cookies/pushed-session.json` in its
-   named volume (`ur-gwa-<id>`, kept across recreate), and a rebuilt or
-   recreated container resumes it. A volume created by an older image has no
-   saved session, so that first recreate still needs one fresh Gemini cookie.
-   Do not delete the volume.
+4. Re-paste a fresh Gemini cookie at the same time. The container does not keep rotated cookies across a recreate.
 5. Run **Test** on each instance; all should report the four Gemini models.
 
 Source build is opt-in. The npm CLI does not bundle `vendor/`, so it requires a
@@ -451,7 +445,6 @@ Stop UltraRouter (or use SQLite's backup command) before copying it. Back up `$D
 | Symptom | Cause / fix |
 |---|---|
 | `NO_MODELS` or cookie signed out | Paste a fresh cookie from a Gemini tab that is signed in; set the correct `/u/N/` account slot; run Test. |
-| Container log `Failed to save the live session ... permission denied` | The cookie volume is root-owned. Recreate (or restart) the instance so the router repairs ownership; a container on an image without the directory fix also needs **Update image** first. |
 | `container does not support reference images` | The instance still runs an old image. **Update image** (or rebuild from source), recreate the instance, run Test. |
 | Video `download_failed` / HTTP 403 | Old container image missing the signed-download fix, or the Google account is out of video quota. Rebuild the image and check Gemini Web. |
 | `provider returned no generated images` | Gemini itself refused image creation (plan/quota/region). Verify the same prompt works in Gemini Web with that account. |

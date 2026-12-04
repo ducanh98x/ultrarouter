@@ -1,8 +1,3 @@
-# v0.7.2 (2026-12-03) — UltraRouter
-
-## Fixes
-- **Gemini Web API cookie persistence**: the rotated Gemini session is now saved in the instance's named volume (`.cookies/pushed-session.json`) and resumed by a rebuilt or recreated container instead of failing with `Failed to save the live session ... permission denied`. The vendor image pre-creates `/home/appuser/.cookies` as `appuser:appgroup`, so new volumes inherit writable ownership, and the router re-owns an existing root-owned volume with a one-shot `docker run --rm -u 0` helper before create, recreate, start and restart. The repair is fail-open and never blocks chat. Recreate keeps the volume; a volume created by an older image holds no session, so the first deploy of this fix still needs one fresh cookie.
-
 # v0.7.1 (2026-12-03) — UltraRouter
 
 ## Features

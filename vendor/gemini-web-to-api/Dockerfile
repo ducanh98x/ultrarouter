@@ -26,10 +26,6 @@ WORKDIR /home/appuser
 # Copy file from builder and change ownership
 COPY --from=builder --chown=appuser:appgroup /app/main .
 
-# A named volume mounted here inherits this directory's ownership, so the
-# rotated Gemini session can be written to .cookies/pushed-session.json.
-RUN mkdir -p /home/appuser/.cookies && chown -R appuser:appgroup /home/appuser/.cookies
-
 # Switch to non-root user
 USER appuser
 
