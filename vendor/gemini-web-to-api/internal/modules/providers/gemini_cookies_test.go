@@ -164,25 +164,6 @@ func TestPushedSessionSurvivesRestart(t *testing.T) {
 	}
 }
 
-func TestPushedSessionSurvivesReserializedEnv(t *testing.T) {
-	c := newCookieTestClient(t, func(context.Context, string) error { return nil })
-	pushed := "SID=new-sid; __Secure-1PSID=new-psid; __Secure-1PSIDTS=new-ts"
-	if _, err := c.UpdateCookies(context.Background(), pushed); err != nil {
-		t.Fatal(err)
-	}
-
-	// Same session, different serialization: the raw env hash changes but the
-	// PSID does not, so the saved live session must still win.
-	restarted := restartedClient("NID=extra; __Secure-1PSID=new-psid; __Secure-1PSIDTS=old-ts")
-	if err := restarted.Init(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	cookies := restarted.GetCookies()
-	if cookies.Secure1PSID != "new-psid" || cookies.Secure1PSIDTS != "new-ts" {
-		t.Fatalf("cookies after reserialized restart = %+v, want the saved session", cookies)
-	}
-}
-
 func TestPushedSessionIgnoredAfterGeminiCookiesChange(t *testing.T) {
 	c := newCookieTestClient(t, func(context.Context, string) error { return nil })
 	if _, err := c.UpdateCookies(context.Background(), "__Secure-1PSID=new-psid; __Secure-1PSIDTS=new-ts"); err != nil {

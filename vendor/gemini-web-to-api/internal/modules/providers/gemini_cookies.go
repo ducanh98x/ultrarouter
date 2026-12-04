@@ -308,30 +308,17 @@ func cookieHeaderHash(header string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// sameSessionPSID reports whether two Cookie headers belong to the same Google
-// session. GEMINI_COOKIES may be re-serialized (spacing/order) between
-// container creates, which changes the raw hash while the session is unchanged;
-// the PSID is the stable identifier for that session.
-func sameSessionPSID(a, b string) bool {
-	psidA := cookieHeaderValue(a, "__Secure-1PSID")
-	psidB := cookieHeaderValue(b, "__Secure-1PSID")
-	return psidA != "" && psidA == psidB
-}
-
 // loadPushedSession returns the saved live session, provided GEMINI_COOKIES
-// still names the same session. An edited GEMINI_COOKIES with a different PSID
-// means the operator picked a session after that, so it wins and the saved one
-// is ignored; a re-serialized header for the same session keeps the cache.
+// is unchanged since it was saved. An edited GEMINI_COOKIES means the
+// operator picked a session after that, so it wins and the saved one is
+// ignored.
 func (c *Client) loadPushedSession() (pushedSession, bool) {
 	data, err := os.ReadFile(pushedSessionFile)
 	if err != nil {
 		return pushedSession{}, false
 	}
 	var pushed pushedSession
-	if err := json.Unmarshal(data, &pushed); err != nil {
-		return pushedSession{}, false
-	}
-	if pushed.EnvHash != c.envCookieHash && !sameSessionPSID(pushed.CookieHeader, c.configuredCookieHeader) {
+	if err := json.Unmarshal(data, &pushed); err != nil || pushed.EnvHash != c.envCookieHash {
 		return pushedSession{}, false
 	}
 	if cookieHeaderValue(pushed.CookieHeader, "__Secure-1PSID") == "" ||
