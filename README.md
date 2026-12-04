@@ -145,11 +145,11 @@ Building from source is optional and offline-only. The npm CLI does not bundle `
 Notes:
 
 - Chat, image and video share the same model ids (`gwa/gemini-auto`, `gwa/gemini-everyday-help`, …).
-- The rotated Gemini session is saved in the instance's named volume at `.cookies/pushed-session.json`, so a rebuilt/recreated container resumes it instead of asking for a new cookie. Recreate keeps the volume; deleting the instance (or orphan cleanup) removes it.
+- The rotated Gemini session is saved in the instance's named volume at `.cookies/pushed-session.json`, so a rebuilt/recreated container resumes it instead of asking for a new cookie. Recreate keeps the volume; only deleting the instance removes it.
 - Image generation accepts `image` / `images[]` reference images as base64 data URLs; video generation accepts the same shape for image-to-video.
 - The container accepts video `aspect_ratio` `16:9` or `9:16`; UltraRouter maps other ratios by orientation (for example `4:5` → `9:16`, `1:1` → `16:9`).
 - Media requests only run on containers that advertise `capabilities.inputImages`. Rebuild every instance after updating the image; old containers are skipped.
-- Container cookies rotate. Once the volume holds a saved session, changing the image/recreating no longer needs a fresh cookie; pushing a new cookie value does. The first deploy of the persistence fix on a volume without a saved session still needs one fresh cookie.
+- Container cookies rotate. Re-adding a cookie or changing the image recreates the container, so paste a fresh cookie at that moment.
 - Video limits: one job per account at a time, clips around 10 seconds, and Google account quota applies.
 
 ---
