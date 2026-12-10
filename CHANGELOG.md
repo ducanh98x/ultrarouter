@@ -1,3 +1,8 @@
+# v0.7.2 (2026-12-10) — UltraRouter
+
+## Fixes
+- **Combo model picker**: the picker now delegates provider/model grouping to the shared `buildModelGroups` instead of keeping its own copy, so every live-catalog provider (CommandCode, Cursor, Cline, ClinePass, Zed, Claude) lists its full catalog. CommandCode models that exist only upstream (e.g. `cmc/deepseek/deepseek-v4.1-flash`) are selectable in combos, judge/router pickers and the vision/audio adapters; the static registry remains the fallback when the live fetch fails.
+
 # v0.7.1 (2026-12-03) — UltraRouter
 
 ## Features
