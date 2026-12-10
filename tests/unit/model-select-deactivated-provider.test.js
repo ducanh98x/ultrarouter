@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import { getDeactivatedProviderIds } from "@/shared/utils/connectionStatus.js";
+import { buildModelGroups } from "@/shared/utils/selectableModels.js";
 
 describe("getDeactivatedProviderIds", () => {
   it("identifies providers with connections where all are isActive === false", () => {
@@ -47,17 +48,28 @@ describe("ModelSelectModal source verification for deactivated providers", () =>
   const fileUrl = new URL("../../src/shared/components/ModelSelectModal.js", import.meta.url);
   const src = fs.readFileSync(fileUrl, "utf-8");
 
-  it("imports and uses getDeactivatedProviderIds", () => {
-    expect(src).toContain("getDeactivatedProviderIds");
-    expect(src).toContain("deactivatedProviderIds");
+  // The picker no longer re-implements provider grouping: it calls the shared
+  // buildModelGroups, which owns the deactivation filter (that filter used to be
+  // duplicated in this file). These assertions keep the delegation in place.
+  it("delegates grouping to buildModelGroups with every connection", () => {
+    expect(src).toContain("buildModelGroups({");
+    expect(src).toMatch(/allConnections:\s*effectiveConnections/);
   });
 
-  it("filters compatibleNodeIds by !deactivatedProviderIds.has(alias)", () => {
-    expect(src).toMatch(/!deactivatedProviderIds\.has\(alias\)/);
+  it("drops a provider whose connections are all deactivated", () => {
+    const groups = buildModelGroups({
+      connections: [],
+      allConnections: [{ provider: "commandcode", isActive: false }],
+    });
+    expect(groups.commandcode).toBeUndefined();
   });
 
-  it("filters providerIdsToShow by !deactivatedProviderIds.has(id)", () => {
-    expect(src).toMatch(/!deactivatedProviderIds\.has\(id\)/);
+  it("keeps a provider with an active connection", () => {
+    const groups = buildModelGroups({
+      connections: [{ provider: "commandcode", isActive: true }],
+      allConnections: [{ provider: "commandcode", isActive: true }],
+    });
+    expect(groups.commandcode).toBeDefined();
   });
 
   it("fetches /api/providers on modal open", () => {
